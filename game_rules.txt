@@ -1,0 +1,119 @@
+# Updated Game Rules and Gameplay Specification
+
+## 1. Game Overview
+
+The game supports four players:
+
+- **Player 1:** Yellow
+- **Player 2:** Blue
+- **Player 3:** Green
+- **Player 4:** Red
+
+Each player has four tokens. The objective is to move all four tokens through the outer track, then through their respective inner columns, and finally into the highlighted innermost column.
+
+The first player to successfully move all four tokens into their final highlighted inner area wins.
+
+## 2. Starting the Game
+
+- The game starts with Yellow.
+- Turn order: Yellow → Blue → Green → Red.
+- Each player has four tokens in their respective home area.
+- Dice values are restricted to 1, 2, 3, 4, and 8.
+
+## 3. Token Entry Rules
+
+- All tokens initially remain inside their respective home areas.
+- A player must roll exactly 1 to bring a new token onto the outer track.
+- Only one new token can enter the board per dice roll.
+- Bringing a new token onto the board does not grant an additional roll.
+- If the player has no tokens remaining in their starting home area, rolling 1 can be used to move an existing token by one position.
+
+## 4. Dice and Movement Rules
+
+- All tokens move **anti-clockwise** along the outer track.
+- The dice value determines how many positions a selected token moves.
+- Players can choose any eligible token to move.
+- Rolling 4 or 8 grants an additional dice roll after completing the movement.
+- The additional roll applies even if the move captures an opponent's token.
+- Rolling 1 does not grant an additional roll.
+
+## 5. Completing the Outer Track
+
+- Each token must complete one full anti-clockwise lap around the outer track.
+- After completing the lap, the token becomes eligible to proceed toward its corresponding inner path.
+- The token must reach the designated entry point for its inner path.
+- Exact-number matching is required when the token is approaching the inner-path entry point.
+- Once the token reaches the entry point, it can proceed into the next inner section using any dice value.
+
+## 6. Capturing Opponent Tokens
+
+- If a token lands on an opponent's token on a non-safe outer position, the opponent's token is captured.
+- Captured tokens immediately return to their original colored home area.
+- The captured player must roll exactly 1 to bring that token back onto the board.
+- Multiple tokens of the same color can occupy the same position.
+- Tokens belonging to the same player cannot capture each other.
+- Designated highlighted outer starting boxes and other designated safe positions cannot be used to capture tokens.
+- Tokens inside protected inner paths cannot be captured.
+
+## 7. Inner Path and Final Home Column Progression
+
+Each player has three stages to complete:
+
+**Stage 1: Outer Track**
+- Complete one full anti-clockwise lap around the outer track.
+- Reach the designated entry point for the player's inner path.
+
+**Stage 2: Inner Column**
+- After completing the outer track, proceed into the next highlighted inner column matching the player's color.
+- Move through this entire inner section following the colored arrows.
+- Follow the designated path toward the final innermost highlighted column.
+
+**Stage 3: Final Innermost Column**
+- After completing the next inner column, proceed into the highlighted innermost column.
+- Move all four tokens into their final designated positions.
+- Once a token enters its protected inner path, opponents cannot capture it.
+
+The same three-stage progression applies to Yellow, Blue, Green, and Red.
+
+## 8. Winning and Losing Conditions
+
+- The first player to successfully move all four tokens into their final highlighted innermost column wins first place.
+- Once a player completes all four tokens, they are removed from the active turn rotation.
+- The second player to complete all four tokens gets second place.
+- The third player to complete all four tokens gets third place.
+- The last remaining player automatically receives fourth place (loser).
+
+**Important:** The game does not need to wait for the fourth player to move all four tokens into their inner columns.
+
+Once three players have completed the game and achieved first, second, and third places, the remaining player automatically loses.
+
+The game ends immediately, regardless of where the losing player's tokens are located. They may still be in their original home area, on the outer track, or in any inner section.
+
+## 9. Game Over Screen
+
+Display the final results:
+
+- 1st Place – Winner
+- 2nd Place – Runner-up
+- 3rd Place – Third place
+- 4th Place – Loser
+
+Include two buttons:
+
+1. **Start New Game:** Reset the board, tokens, dice, turns, and rankings.
+2. **Back to Home:** Return to the main menu.
+
+## 10. Technical Implementation Requirements
+
+- Maintain anti-clockwise movement throughout the game.
+- Track each token's position independently.
+- Track outer-lap completion.
+- Track progression through each inner section.
+- Track whether a token has reached the final innermost column.
+- Enforce exact dice values for opening new tokens and reaching the inner-path entry point.
+- Allow any dice value when entering the next inner section after reaching its entry point.
+- Apply capturing rules only to vulnerable outer positions.
+- Allow multiple same-color tokens to occupy the same position.
+- Automatically calculate player rankings.
+- Remove completed players from active turns.
+- End the game immediately when three players have finished, assigning the remaining player fourth place.
