@@ -1,12 +1,16 @@
-package com.example.ludo
+package com.chokana.game
 
 import androidx.compose.ui.geometry.Offset
 
 // ---------- Constants ----------
-// Path per token: HOME(-1) -> 1..15 outer ring (15 = inner-path entry point, exact roll) -> 16..17 inner path -> 18 centre
+// Cells use Excel names (A-E columns, 1-5 rows). Yellow home = E3, Blue = C1, Green = A3, Red = C5, centre = C3.
+// Yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16 = entry point, exact roll)
+//   -> E2(17) -> inner ring D2(18) C2 B2 B3 B4 C4 D4 D3(25) -> C3(26 = centre, exact roll)
+// Blue, Green and Red follow the same path rotated to their own side.
 const val HOME = -1          // token still in its home yard
-const val ENTRY = 15         // outer-lap end: the inner-path entry point (exact roll needed to land here)
-const val FINAL = 18         // centre cell; 16..17 = the colour's 2-cell inner path
+const val ENTRY = 16         // back on its own home box = round complete (exact roll needed to land here)
+const val OUTER_END = 17     // last outer cell on the path (the cell next to home, used to step into the inner ring)
+const val FINAL = 26         // centre cell (exact roll needed); 18..25 = the 8 inner-ring cells
 const val TRACK = 16         // outer ring cells (5x5 board)
 val DICE_VALUES = listOf(1, 2, 3, 4, 8)
 val NAMES = listOf("Yellow", "Blue", "Green", "Red")          // turn order: right, top, left, bottom (anti-clockwise)
@@ -14,7 +18,7 @@ val START = intArrayOf(0, 4, 8, 12)                            // outer-ring ind
 val SAFE: Set<Int> = START.toSet()                              // highlighted start boxes are safe
 
 fun globalIndex(player: Int, rel: Int) = (START[player] + rel) % TRACK
-fun onOuter(pos: Int) = pos in 0..ENTRY
+fun onOuter(pos: Int) = pos in 1..OUTER_END
 
 // ---------- State ----------
 data class Move(val token: Int, val to: Int)
@@ -37,8 +41,8 @@ fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
     return pos.mapIndexedNotNull { i, p ->
         when {
             p == HOME || p >= FINAL -> null
-            p < ENTRY -> if (p + dice <= ENTRY) Move(i, p + dice) else null   // exact roll to reach entry
-            else -> Move(i, minOf(p + dice, FINAL))                           // any value inside inner paths
+            p < ENTRY -> if (p + dice <= ENTRY) Move(i, p + dice) else null   // exact roll to land on the home box
+            else -> if (p + dice <= FINAL) Move(i, p + dice) else null        // step by step, exact roll into the centre
         }
     }
 }
@@ -113,7 +117,9 @@ val RING: List<Pair<Int, Int>> = listOf(          // anti-clockwise; index 0 = Y
     4 to 2, 4 to 1, 4 to 0, 3 to 0, 2 to 0, 1 to 0, 0 to 0, 0 to 1,
     0 to 2, 0 to 3, 0 to 4, 1 to 4, 2 to 4, 3 to 4, 4 to 4, 4 to 3
 )
-val INNER: List<Pair<Int, Int>> = listOf(3 to 3, 3 to 2)   // Yellow's inner path (rotated for the other colours)
+val INNER: List<Pair<Int, Int>> = listOf(                 // Yellow: D2 C2 B2 B3 B4 C4 D4 D3 (rotated for the other colours)
+    3 to 1, 2 to 1, 1 to 1, 1 to 2, 1 to 3, 2 to 3, 3 to 3, 3 to 2
+)
 
 /** Rotate a point 90 degrees anti-clockwise on screen (Yellow -> Blue -> Green -> Red) around the board centre. */
 fun rot(o: Offset, n: Int): Offset {
@@ -124,8 +130,8 @@ fun rot(o: Offset, n: Int): Offset {
 
 fun tokenCenter(p: Int, pos: Int, id: Int): Offset = when {
     pos == HOME -> RING[START[p]].let { Offset(it.first + .5f, it.second + .5f) }
-    pos <= ENTRY -> RING[globalIndex(p, pos)].let { Offset(it.first + .5f, it.second + .5f) }
-    pos < FINAL -> INNER[pos - 16].let { rot(Offset(it.first + .5f, it.second + .5f), p) }
+    pos <= OUTER_END -> RING[globalIndex(p, pos)].let { Offset(it.first + .5f, it.second + .5f) }
+    pos < FINAL -> INNER[pos - 18].let { rot(Offset(it.first + .5f, it.second + .5f), p) }
     else -> rot(Offset(2.8f, 2.5f + (id - 1.5f) * .15f), p)   // inside the colour's triangle in the centre
 }
 

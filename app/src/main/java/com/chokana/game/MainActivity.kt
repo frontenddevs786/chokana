@@ -1,4 +1,4 @@
-package com.example.ludo
+package com.chokana.game
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
@@ -121,18 +121,20 @@ fun Board(state: GameState, onMove: (Move) -> Unit) {
         }
         for (r in 0..4) for (c in 0..4)
             drawRect(Color(0xFFB0BEC5), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
-        // route arrows: each colour's first two outer cells and its inner path
-        for (p in 0..3) for (pos in listOf(1, 2, 16, 17)) {
-            val from = tokenCenter(p, pos, 0)
-            val to = if (pos == 17) Offset(2.5f, 2.5f) else tokenCenter(p, pos + 1, 0)
-            val d = (to - from); val len = d.getDistance(); val dir = Offset(d.x / len, d.y / len)
+        // arrows: each colour's first two outer cells, shared inner-ring corners, and each colour's way into the centre
+        fun arrow(from: Offset, to: Offset, col: Color) {
+            val d = to - from; val len = d.getDistance(); val dir = Offset(d.x / len, d.y / len)
             val perp = Offset(-dir.y, dir.x)
             val tip = (from + dir * .3f) * u; val tail = (from - dir * .3f) * u
-            val col = PLAYER_COLORS[p].copy(alpha = 1f)
             drawLine(col, tail, tip, 6f)
             drawLine(col, tip, tip - (dir * .2f + perp * .15f) * u, 6f)
             drawLine(col, tip, tip - (dir * .2f - perp * .15f) * u, 6f)
         }
+        for (p in 0..3) {
+            for (pos in 1..2) arrow(tokenCenter(p, pos, 0), tokenCenter(p, pos + 1, 0), PLAYER_COLORS[p])
+            arrow(tokenCenter(p, FINAL - 1, 0), Offset(2.5f, 2.5f), PLAYER_COLORS[p])
+        }
+        for (k in listOf(18, 20, 22, 24)) arrow(tokenCenter(0, k, 0), tokenCenter(0, k + 1, 0), Color.DarkGray)
         // tokens
         val cur = state.positions[state.current]
         val firstHome = cur.indexOf(HOME)
