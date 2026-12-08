@@ -3,14 +3,15 @@ package com.example.ludo
 import androidx.compose.ui.geometry.Offset
 
 // ---------- Constants ----------
+// Path per token: HOME(-1) -> 1..15 outer ring (15 = inner-path entry point, exact roll) -> 16..17 inner path -> 18 centre
 const val HOME = -1          // token still in its home yard
-const val ENTRY = 50         // outer-lap end: the inner-path entry point (exact roll needed to land here)
-const val FINAL = 56         // final innermost column (51..55 = inner column)
-const val TRACK = 52         // outer track cells
+const val ENTRY = 15         // outer-lap end: the inner-path entry point (exact roll needed to land here)
+const val FINAL = 18         // centre cell; 16..17 = the colour's 2-cell inner path
+const val TRACK = 16         // outer ring cells (5x5 board)
 val DICE_VALUES = listOf(1, 2, 3, 4, 8)
-val NAMES = listOf("Yellow", "Blue", "Green", "Red")          // turn order
-val START = intArrayOf(47, 8, 21, 34)                          // outer-track index of each colour's start box
-val SAFE: Set<Int> = START.flatMap { listOf(it, (it + 8) % TRACK) }.toSet()
+val NAMES = listOf("Yellow", "Blue", "Green", "Red")          // turn order: right, top, left, bottom (anti-clockwise)
+val START = intArrayOf(0, 4, 8, 12)                            // outer-ring index of each colour's start box
+val SAFE: Set<Int> = START.toSet()                              // highlighted start boxes are safe
 
 fun globalIndex(player: Int, rel: Int) = (START[player] + rel) % TRACK
 fun onOuter(pos: Int) = pos in 0..ENTRY
@@ -32,7 +33,7 @@ data class GameState(
 fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
     val firstHome = pos.indexOf(HOME)
     // Only a 1 brings a token out; with tokens still at home, a 1 is used to enter one.
-    if (dice == 1 && firstHome >= 0) return listOf(Move(firstHome, 0))
+    if (dice == 1 && firstHome >= 0) return listOf(Move(firstHome, 1))   // lands on the first outer cell after its home box
     return pos.mapIndexedNotNull { i, p ->
         when {
             p == HOME || p >= FINAL -> null
@@ -106,27 +107,26 @@ object Engine {
     }
 }
 
-// ---------- Board geometry (15x15 grid, anti-clockwise ring) ----------
-val RING: List<Pair<Int, Int>> = buildList {
-    for (r in 9..14) add(6 to r); add(7 to 14); for (r in 14 downTo 9) add(8 to r)      // bottom arm  ->
-    for (c in 9..14) add(c to 8); add(14 to 7); for (c in 14 downTo 9) add(c to 6)      // right arm   ^
-    for (r in 5 downTo 0) add(8 to r); add(7 to 0); for (r in 0..5) add(6 to r)         // top arm     <-
-    for (c in 5 downTo 0) add(c to 6); add(0 to 7); for (c in 0..5) add(c to 8)         // left arm    v
-}
+// ---------- Board geometry (5x5 grid, cell units) ----------
+// Yellow home = right-middle, Blue = top-middle, Green = left-middle, Red = bottom-middle.
+val RING: List<Pair<Int, Int>> = listOf(          // anti-clockwise; index 0 = Yellow home box
+    4 to 2, 4 to 1, 4 to 0, 3 to 0, 2 to 0, 1 to 0, 0 to 0, 0 to 1,
+    0 to 2, 0 to 3, 0 to 4, 1 to 4, 2 to 4, 3 to 4, 4 to 4, 4 to 3
+)
+val INNER: List<Pair<Int, Int>> = listOf(3 to 3, 3 to 2)   // Yellow's inner path (rotated for the other colours)
 
-val YARD = listOf(Offset(1.75f, 10.75f), Offset(4.25f, 10.75f), Offset(1.75f, 13.25f), Offset(4.25f, 13.25f))
-
-/** Rotate a point 90 degrees (Yellow -> Blue -> Green -> Red) around the board centre. */
+/** Rotate a point 90 degrees anti-clockwise on screen (Yellow -> Blue -> Green -> Red) around the board centre. */
 fun rot(o: Offset, n: Int): Offset {
     var x = o.x; var y = o.y
-    repeat(n) { val nx = y; val ny = 15f - x; x = nx; y = ny }
+    repeat(n) { val nx = y; val ny = 5f - x; x = nx; y = ny }
     return Offset(x, y)
 }
 
 fun tokenCenter(p: Int, pos: Int, id: Int): Offset = when {
-    pos == HOME -> rot(YARD[id], p)
+    pos == HOME -> RING[START[p]].let { Offset(it.first + .5f, it.second + .5f) }
     pos <= ENTRY -> RING[globalIndex(p, pos)].let { Offset(it.first + .5f, it.second + .5f) }
-    else -> rot(Offset(pos - 50 + .5f, 7.5f), p)
+    pos < FINAL -> INNER[pos - 16].let { rot(Offset(it.first + .5f, it.second + .5f), p) }
+    else -> rot(Offset(2.8f, 2.5f + (id - 1.5f) * .15f), p)   // inside the colour's triangle in the centre
 }
 
 data class TokenDraw(val player: Int, val id: Int, val center: Offset, val radius: Float)
@@ -138,10 +138,13 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
     return all.groupBy { it.third }.flatMap { (c, group) ->
         val n = group.size
         group.mapIndexed { k, (p, i, _) ->
-            if (n == 1) TokenDraw(p, i, c, 0.32f)
-            else {
-                val a = 2 * Math.PI * k / n
-                TokenDraw(p, i, Offset(c.x + 0.24f * Math.cos(a).toFloat(), c.y + 0.24f * Math.sin(a).toFloat()), 0.22f)
+            when {
+                s.positions[p][i] == FINAL -> TokenDraw(p, i, c, 0.07f)
+                n == 1 -> TokenDraw(p, i, c, 0.3f)
+                else -> {
+                    val a = 2 * Math.PI * k / n + Math.PI / 4
+                    TokenDraw(p, i, Offset(c.x + 0.24f * Math.cos(a).toFloat(), c.y + 0.24f * Math.sin(a).toFloat()), 0.18f)
+                }
             }
         }
     }

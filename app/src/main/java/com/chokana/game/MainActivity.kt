@@ -15,7 +15,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
@@ -88,54 +87,62 @@ fun Board(state: GameState, onMove: (Move) -> Unit) {
         Modifier.fillMaxWidth().aspectRatio(1f).pointerInput(state) {
             detectTapGestures { tap ->
                 if (state.dice == null || state.legal.isEmpty()) return@detectTapGestures
-                val u = size.width / 15f
+                val u = size.width / 5f
                 val g = Offset(tap.x / u, tap.y / u)
                 val cur = state.positions[state.current]
                 val best = layoutTokens(state)
                     .filter { it.player == state.current }
                     .minByOrNull { (it.center - g).getDistance() } ?: return@detectTapGestures
-                if ((best.center - g).getDistance() > 0.7f) return@detectTapGestures
+                if ((best.center - g).getDistance() > 0.6f) return@detectTapGestures
                 val move = if (cur[best.id] == HOME) state.legal.firstOrNull { cur[it.token] == HOME }
                            else state.legal.firstOrNull { it.token == best.id }
                 move?.let(onMove)
             }
         }
     ) {
-        val u = size.width / 15f
-        fun cell(c: Offset, color: Color) = drawRect(color, Offset((c.x - .5f) * u, (c.y - .5f) * u), Size(u, u))
-        fun outline(c: Offset) = drawRect(Color.Gray, Offset((c.x - .5f) * u, (c.y - .5f) * u), Size(u, u), style = Stroke(1.5f))
-
+        val u = size.width / 5f
         drawRect(Color.White)
-        for (p in 0..3) {
-            // home yard
-            val a = rot(Offset(0f, 9f), p); val b = rot(Offset(6f, 15f), p)
-            val tl = Offset(minOf(a.x, b.x), minOf(a.y, b.y))
-            drawRect(PLAYER_COLORS[p].copy(alpha = .35f), tl * u, Size(6 * u, 6 * u))
-            for (i in 0..3) drawCircle(Color.White, u * .45f, rot(YARD[i], p) * u)
-            // inner column (51..55)
-            for (pos in 51..55) { val c = tokenCenter(p, pos, 0); cell(c, PLAYER_COLORS[p].copy(alpha = .6f)); outline(c) }
-            // centre triangle
-            val pts = listOf(Offset(6f, 6f), Offset(6f, 9f), Offset(7.5f, 7.5f)).map { rot(it, p) * u }
-            drawPath(Path().apply { moveTo(pts[0].x, pts[0].y); lineTo(pts[1].x, pts[1].y); lineTo(pts[2].x, pts[2].y); close() }, PLAYER_COLORS[p])
+        // inner ring / outer ring shading and grid
+        for (r in 0..4) for (c in 0..4) {
+            val outer = c == 0 || c == 4 || r == 0 || r == 4
+            drawRect(if (outer) Color.White else Color(0xFFF0F0F0), Offset(c * u, r * u), Size(u, u))
         }
-        // outer ring
-        RING.forEachIndexed { i, (c, r) ->
-            val ctr = Offset(c + .5f, r + .5f)
-            val owner = START.indexOf(i)
-            cell(ctr, if (owner >= 0) PLAYER_COLORS[owner] else Color.White)
-            outline(ctr)
-            if (i in SAFE) drawCircle(Color.DarkGray, u * .22f, ctr * u, style = Stroke(3f))
+        // home boxes (safe), one per colour
+        START.forEachIndexed { p, idx ->
+            val (c, r) = RING[idx]
+            drawRect(PLAYER_COLORS[p], Offset(c * u, r * u), Size(u, u))
+        }
+        // centre: four coloured triangles
+        for (p in 0..3) {
+            val q = listOf(Offset(3f, 2f), Offset(3f, 3f), Offset(2.5f, 2.5f)).map { rot(it, p) * u }
+            drawPath(androidx.compose.ui.graphics.Path().apply {
+                moveTo(q[0].x, q[0].y); lineTo(q[1].x, q[1].y); lineTo(q[2].x, q[2].y); close()
+            }, PLAYER_COLORS[p])
+        }
+        for (r in 0..4) for (c in 0..4)
+            drawRect(Color(0xFFB0BEC5), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
+        // route arrows: each colour's first two outer cells and its inner path
+        for (p in 0..3) for (pos in listOf(1, 2, 16, 17)) {
+            val from = tokenCenter(p, pos, 0)
+            val to = if (pos == 17) Offset(2.5f, 2.5f) else tokenCenter(p, pos + 1, 0)
+            val d = (to - from); val len = d.getDistance(); val dir = Offset(d.x / len, d.y / len)
+            val perp = Offset(-dir.y, dir.x)
+            val tip = (from + dir * .3f) * u; val tail = (from - dir * .3f) * u
+            val col = PLAYER_COLORS[p].copy(alpha = 1f)
+            drawLine(col, tail, tip, 6f)
+            drawLine(col, tip, tip - (dir * .2f + perp * .15f) * u, 6f)
+            drawLine(col, tip, tip - (dir * .2f - perp * .15f) * u, 6f)
         }
         // tokens
-        val movable = state.legal.map { it.token }.toSet()
         val cur = state.positions[state.current]
         val firstHome = cur.indexOf(HOME)
+        val movable = state.legal.map { it.token }.toSet()
         layoutTokens(state).sortedBy { it.radius }.forEach { t ->
             drawCircle(PLAYER_COLORS[t.player], t.radius * u, t.center * u)
             drawCircle(Color.Black, t.radius * u, t.center * u, style = Stroke(2f))
             val canMove = t.player == state.current && state.dice != null &&
                 ((cur[t.id] == HOME && state.legal.any { it.token == firstHome }) || (cur[t.id] != HOME && t.id in movable))
-            if (canMove) drawCircle(Color.Black, (t.radius + .12f) * u, t.center * u, style = Stroke(5f))
+            if (canMove) drawCircle(Color.Black, (t.radius + .08f) * u, t.center * u, style = Stroke(5f))
         }
     }
 }
