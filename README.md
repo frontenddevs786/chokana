@@ -1,17 +1,18 @@
-# Chokana — Android Kotlin game
+# Chokana — Android Kotlin game (Jetpack Compose)
 
-A native Android turn-based board game project based on the supplied rules and board reference. The UI uses a restrained light palette, compact typography, and the four player colors from the reference.
+Four-player hot-seat board game on a 5x5 board, built from `game_rules.txt` and the supplied board image.
 
 ## Open and run
 
-Open this folder in Android Studio and allow Gradle sync. The project uses Android Gradle Plugin 8.7.3, Kotlin 2.0.21, compile SDK 35, and min SDK 23. No APK has been built; compile and run it from Android Studio.
+Open this folder in Android Studio and sync Gradle (AGP 8.7.3, Kotlin 2.0.21, Compose BOM 2024.10.01, compile SDK 35, min SDK 23), or push to GitHub and download the `app-debug` artifact from the "Build debug APK" workflow.
 
-## Gameplay included
+## Gameplay
 
-- Four players in Yellow → Blue → Green → Red order, four tokens each.
-- Dice rolls limited to 1, 2, 3, 4, and 8; a 1 launches a token from home.
-- 4 and 8 grant an extra turn.
-- Anti-clockwise outer movement, safe start spaces, captures, protected final lanes, token stacking, and exact final arrival.
-- Finished players are removed from turn rotation; results show all four places, and a new game/home action is available.
+- Yellow (right) → Blue (top) → Green (left) → Red (bottom), anti-clockwise; four tokens each, kept in the coloured home box.
+- Dice values 1, 2, 3, 4, 8. A 1 brings a token out; 4 and 8 give an extra roll (also after a capture).
+- Outer track: 15 cells after the home box. The last cell is the inner-path entry point and needs an exact roll; from there any roll works.
+- Inner path: 2 cells in the player's colour, then the centre triangle. Inner cells and the centre are protected.
+- Home boxes are safe; captures only happen on other outer cells and send the token back home.
+- Finished players leave the rotation; the game ends when three have finished, the last player is 4th. Game-over screen has Start New Game and Back to Home.
 
-The supplied rules do not define a numeric length for the outer track or inner stages, so the implementation models a 52-space loop followed by a four-step protected home lane. Please review that board-distance interpretation before release.
+Assumption to review: each colour uses only its own two inner cells (see the board image's inner arrows).
