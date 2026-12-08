@@ -1,4 +1,4 @@
-package com.chokana.game
+package com.example.ludo
 
 import androidx.compose.ui.geometry.Offset
 

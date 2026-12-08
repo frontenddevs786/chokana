@@ -1,4 +1,4 @@
-package com.chokana.game
+package com.example.ludo
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
