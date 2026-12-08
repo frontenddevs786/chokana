@@ -128,21 +128,76 @@ class MainActivity : Activity() {
 
     inner class BoardView(context: android.content.Context) : View(context) {
         private val paint = Paint(3)
-        private val route = ArrayList<Pair<Int,Int>>().apply {
-            for (x in 1..13) add(x to 0); for (y in 1..13) add(14 to y); for (x in 13 downTo 1) add(x to 14); for (y in 13 downTo 1) add(0 to y)
-        }
+        private val route = listOf(0 to 0, 1 to 0, 2 to 0, 3 to 0, 4 to 0, 4 to 1, 4 to 2, 4 to 3, 4 to 4, 3 to 4, 2 to 4, 1 to 4, 0 to 4, 0 to 3, 0 to 2, 0 to 1)
         override fun onDraw(c: Canvas) {
-            super.onDraw(c); val side = minOf(width.toFloat(), height.toFloat()); val left = (width-side)/2; val top=(height-side)/2; val cell=side/15f
-            paint.color=Color.WHITE; c.drawRoundRect(left,top,left+side,top+side,dp(14).toFloat(),dp(14).toFloat(),paint)
-            for (i in route.indices) { val (x,y)=route[i]; val color=when(i){0->COLORS[0];13->COLORS[1];26->COLORS[2];39->COLORS[3];else->Color.rgb(247,249,252)}; paint.color=color; c.drawRect(left+x*cell+1,top+y*cell+1,left+(x+1)*cell-1,top+(y+1)*cell-1,paint) }
-            val center=7*cell+left; val cy=7*cell+top
-            paint.color=Color.rgb(239,243,248); c.drawRect(center-cell*2,cy-cell*2,center+cell*2,cy+cell*2,paint)
-            for (p in 0..3) {
-                val homeX=if(p==0||p==3) 0 else 9; val homeY=if(p==0||p==1) 0 else 9
-                paint.color=COLORS[p]; c.drawRoundRect(left+homeX*cell+cell*.4f,top+homeY*cell+cell*.4f,left+(homeX+6)*cell-cell*.4f,top+(homeY+6)*cell-cell*.4f,cell*.5f,cell*.5f,paint)
-                for(t in 0..3) { val token=tokens[p][t]; if(token.progress<0) drawToken(c,left+cell*(homeX+1.5f+(t%2)*3),top+cell*(homeY+1.5f+(t/2)*3),cell*.42f,COLORS[p]) }
+            super.onDraw(c)
+            val side = minOf(width.toFloat(), height.toFloat())
+            val left = (width - side) / 2
+            val top = (height - side) / 2
+            val cell = side / 5f
+            paint.color = Color.WHITE
+            c.drawRoundRect(left, top, left + side, top + side, dp(12).toFloat(), dp(12).toFloat(), paint)
+            for (row in 0..4) for (col in 0..4) {
+                paint.color = if (row == 2 && col == 2) Color.rgb(243, 246, 250) else Color.WHITE
+                c.drawRect(left + col * cell, top + row * cell, left + (col + 1) * cell, top + (row + 1) * cell, paint)
+                paint.color = Color.rgb(220, 226, 235)
+                paint.style = Paint.Style.STROKE
+                paint.strokeWidth = dp(1).toFloat()
+                c.drawRect(left + col * cell, top + row * cell, left + (col + 1) * cell, top + (row + 1) * cell, paint)
+                paint.style = Paint.Style.FILL
             }
-            for(p in 0..3) for(t in 0..3) { val progress=tokens[p][t].progress; if(progress>=0) { val xy=if(progress<52) route[(start(p)+progress)%52] else when(p){0->(7 to (6-(progress-52)));1->((8+(progress-52)) to 7);2->(7 to (8+(progress-52)));else->((6-(progress-52)) to 7)}; drawToken(c,left+(xy.first+.5f)*cell,top+(xy.second+.5f)*cell,cell*.36f,COLORS[p]) } }
+            val homes = arrayOf(4 to 2, 2 to 0, 0 to 2, 2 to 4)
+            for (p in 0..3) {
+                val (col, row) = homes[p]
+                paint.color = COLORS[p]
+                c.drawRect(left + col * cell + 2, top + row * cell + 2, left + (col + 1) * cell - 2, top + (row + 1) * cell - 2, paint)
+                for (t in 0..3) if (tokens[p][t].progress < 0) {
+                    drawToken(c, left + (col + .5f + if (t % 2 == 0) -0.23f else 0.23f) * cell, top + (row + .5f + if (t < 2) -0.23f else 0.23f) * cell, cell * .12f, Color.WHITE)
+                }
+            }
+            val arrows = listOf(
+                Triple(0 to 0, "↓", COLORS[0]), Triple(1 to 0, "←", COLORS[1]), Triple(4 to 0, "←", COLORS[0]),
+                Triple(1 to 1, "↓", COLORS[0]), Triple(2 to 1, "↓", COLORS[1]), Triple(3 to 1, "←", COLORS[2]), Triple(4 to 1, "↑", COLORS[0]),
+                Triple(1 to 2, "→", COLORS[2]), Triple(3 to 2, "←", COLORS[0]),
+                Triple(0 to 3, "↓", COLORS[2]), Triple(1 to 3, "→", COLORS[1]), Triple(2 to 3, "↑", COLORS[3]), Triple(3 to 3, "↑", COLORS[2]),
+                Triple(0 to 4, "→", COLORS[2]), Triple(3 to 4, "→", COLORS[3]), Triple(4 to 4, "↑", COLORS[3])
+            )
+            for ((coordinate, arrow, color) in arrows) {
+                val (col, row) = coordinate
+                paint.color = color
+                paint.textAlign = Paint.Align.CENTER
+                paint.textSize = cell * .48f
+                paint.typeface = android.graphics.Typeface.DEFAULT_BOLD
+                c.drawText(arrow, left + (col + .5f) * cell, top + (row + .66f) * cell, paint)
+            }
+            // Four-color finish hub, echoing the supplied board's center.
+            val cx = left + 2.5f * cell; val cy = top + 2.5f * cell
+            val hub = arrayOf(COLORS[1], COLORS[3], COLORS[0], COLORS[2])
+            for (i in 0..3) {
+                paint.color = hub[i]
+                val path = android.graphics.Path().apply {
+                    when (i) {
+                        0 -> { moveTo(cx, cy); lineTo(cx-cell*.48f, cy-cell*.48f); lineTo(cx+cell*.48f, cy-cell*.48f) }
+                        1 -> { moveTo(cx, cy); lineTo(cx+cell*.48f, cy-cell*.48f); lineTo(cx+cell*.48f, cy+cell*.48f) }
+                        2 -> { moveTo(cx, cy); lineTo(cx+cell*.48f, cy+cell*.48f); lineTo(cx-cell*.48f, cy+cell*.48f) }
+                        else -> { moveTo(cx, cy); lineTo(cx-cell*.48f, cy+cell*.48f); lineTo(cx-cell*.48f, cy-cell*.48f) }
+                    }
+                    close()
+                }
+                c.drawPath(path, paint)
+            }
+            for (p in 0..3) for (t in 0..3) {
+                val progress = tokens[p][t].progress
+                if (progress >= 0) {
+                    val xy = if (progress < 52) route[(start(p) + progress) % route.size] else when (p) {
+                        0 -> if (progress == 56) 2 to 2 else 3 to 2
+                        1 -> if (progress == 56) 2 to 2 else 2 to 1
+                        2 -> if (progress == 56) 2 to 2 else 1 to 2
+                        else -> if (progress == 56) 2 to 2 else 2 to 3
+                    }
+                    drawToken(c, left + (xy.first + .5f) * cell, top + (xy.second + .5f) * cell, cell * .13f, COLORS[p])
+                }
+            }
         }
         private fun drawToken(c:Canvas,x:Float,y:Float,r:Float,color:Int) { paint.color=Color.WHITE; c.drawCircle(x,y,r+dp(2),paint); paint.color=color; c.drawCircle(x,y,r,paint); paint.color=Color.WHITE; paint.textSize=r; paint.textAlign=Paint.Align.CENTER; c.drawText("•",x,y+r*.35f,paint) }
         override fun onTouchEvent(event: android.view.MotionEvent): Boolean { if(event.action==android.view.MotionEvent.ACTION_UP && die!=0) { val eligible=(0..3).filter{canMove(it,die)}; if(eligible.size==1){selected=eligible.first();refresh()} else { val index=eligible.firstOrNull(); if(index!=null){selected=index;refresh()} }; return true }; return true }
