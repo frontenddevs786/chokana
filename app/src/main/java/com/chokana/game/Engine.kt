@@ -58,7 +58,7 @@ fun rotCell(c: Pair<Int, Int>, n: Int): Pair<Int, Int> {
     return x to y
 }
 
-val SAFE_CELLS: Set<Pair<Int, Int>> = START.map { RING[it] }.toSet()   // the four home boxes
+val SAFE_CELLS: Set<Pair<Int, Int>> by lazy { START.map { RING[it] }.toSet() }   // the four home boxes
 
 object Engine {
     fun roll(s: GameState, value: Int = DICE_VALUES.random()): GameState {
