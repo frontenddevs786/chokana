@@ -1,6 +1,8 @@
 package com.chokana.game
 
 import androidx.compose.ui.geometry.Offset
+import kotlin.math.PI
+import kotlin.math.sin
 
 // Cells use Excel names (A-E columns, 1-5 rows). Yellow home = E3, Blue = C1, Green = A3, Red = C5, centre = C3.
 // Yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16, own home box) -> E2(17)
@@ -229,4 +231,33 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
         }
     }
     return out
+}
+
+// ---------- Step-by-step move animation ----------
+/** A token hopping from [from] to [to]; [progress] runs 0..hops (one unit per cell). */
+data class MoveAnim(val player: Int, val token: Int, val from: Int, val to: Int, val progress: Float = 0f)
+
+fun animHops(from: Int, to: Int) = if (from == HOME) 1 else to - from
+
+private fun stepCenter(p: Int, q: Int, homeSlot: Offset): Offset = when {
+    q == HOME -> homeSlot
+    q == FINAL -> rot(Offset(2.8f, 2.5f), p)
+    else -> cellOf(p, q)!!.let { Offset(it.first + .5f, it.second + .5f) }
+}
+
+/** Where the hopping token is drawn right now: cell by cell, with a small jump between cells. */
+fun animatedDraw(a: MoveAnim, base: TokenDraw): TokenDraw {
+    val seq = if (a.from == HOME) listOf(HOME, 1) else (a.from..a.to).toList()
+    val i = a.progress.toInt().coerceIn(0, seq.size - 2)
+    val f = (a.progress - i).coerceIn(0f, 1f)
+    val c0 = stepCenter(a.player, seq[i], base.center)
+    val c1 = stepCenter(a.player, seq[i + 1], base.center)
+    val center = Offset(c0.x + (c1.x - c0.x) * f, c0.y + (c1.y - c0.y) * f - sin(PI * f).toFloat() * .18f)
+    val full = 0.7f
+    val h = when {
+        seq[i] == HOME -> base.height + (full - base.height) * f
+        seq[i + 1] == FINAL -> full + (0.26f - full) * f
+        else -> full
+    }
+    return base.copy(center = center, height = h)
 }

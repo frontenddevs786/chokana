@@ -18,13 +18,21 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.translate
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.tween
+import android.graphics.Paint
+import androidx.compose.ui.graphics.nativeCanvas
+import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 
 val PLAYER_COLORS = listOf(Color(0xFFFBC02D), Color(0xFF1E88E5), Color(0xFF43A047), Color(0xFFE53935))
 
@@ -66,6 +74,8 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             update(Engine.advance(state))
         }
     }
+    var anim by remember { mutableStateOf<MoveAnim?>(null) }
+    val scope = rememberCoroutineScope()
     Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
         Row(
             Modifier.fillMaxWidth()
@@ -78,7 +88,20 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             Text(state.message, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(12.dp))
-        Board(state) { update(Engine.move(state, it)) }
+        Board(state, anim) { mv ->
+            if (anim == null) scope.launch {
+                // hop one cell at a time, then apply the move to the game state
+                val from = state.positions[state.current][mv.token]
+                val hops = animHops(from, mv.to)
+                val a = Animatable(0f)
+                anim = MoveAnim(state.current, mv.token, from, mv.to)
+                a.animateTo(hops.toFloat(), tween(hops * 190, easing = LinearEasing)) {
+                    anim = anim?.copy(progress = value)
+                }
+                anim = null
+                update(Engine.move(state, mv))
+            }
+        }
         Spacer(Modifier.height(16.dp))
         Row(verticalAlignment = Alignment.CenterVertically) {
             Box(
@@ -86,7 +109,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                 contentAlignment = Alignment.Center
             ) { Text((state.dice ?: state.lastRoll)?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(16.dp))
-            Button(onClick = { update(Engine.roll(state)) }, enabled = state.canRoll) { Text("Roll dice") }
+            Button(onClick = { update(Engine.roll(state)) }, enabled = state.canRoll && anim == null) { Text("Roll dice") }
         }
         if (state.pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -96,14 +119,11 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
 }
 
 @Composable
-fun Board(state: GameState, onMove: (Move) -> Unit) {
-    val painters = listOf(
-        painterResource(R.drawable.token_yellow), painterResource(R.drawable.token_blue),
-        painterResource(R.drawable.token_green), painterResource(R.drawable.token_red)
-    )
+fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
     Canvas(
-        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).pointerInput(state) {
+        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).pointerInput(state, anim == null) {
             detectTapGestures { tap ->
+                if (anim != null) return@detectTapGestures
                 val ids = movableTokens(state)
                 if (ids.isEmpty()) return@detectTapGestures
                 val u = size.width / 5f
@@ -157,21 +177,102 @@ fun Board(state: GameState, onMove: (Move) -> Unit) {
         drawRect(ink, Offset(0f, 0f), size, style = Stroke(8f))
 
         // tokens (back to front), with a soft shadow; movable ones get a highlight ring
-        val ids = movableTokens(state)
-        layoutTokens(state).sortedBy { it.center.y }.forEach { t ->
+        val ids = if (anim == null) movableTokens(state) else emptySet()
+        val laid = layoutTokens(state)
+        val moving = anim?.let { a -> laid.firstOrNull { it.player == a.player && it.id == a.token }?.let { animatedDraw(a, it) } }
+        val drawList = laid.filterNot { anim != null && it.player == anim.player && it.id == anim.token }
+            .sortedBy { it.center.y } + listOfNotNull(moving)
+        drawList.forEach { t ->
             val h = t.height * u
-            val w = h * 32f / 36f
             val cx = t.center.x * u
             val cy = t.center.y * u
-            drawOval(Color.Black.copy(alpha = .25f), Offset(cx - w * .5f, cy + h * .28f), Size(w, h * .22f))
-            translate(cx - w / 2, cy - h / 2) {
-                with(painters[t.player]) { draw(Size(w, h)) }
-            }
+            drawPawn(PLAYER_COLORS[t.player], cx, cy, h)
             if (t.player == state.current && t.id in ids) {
                 drawCircle(Color.White, h * .62f, Offset(cx, cy), style = Stroke(6f))
                 drawCircle(ink, h * .62f, Offset(cx, cy), style = Stroke(3f))
             }
         }
+
+        // finished players: golden crown with their finishing position over their home box
+        state.ranking.forEachIndexed { place, p ->
+            if (state.positions[p].all { it == FINAL }) {
+                val (c, r) = RING[START[p]]
+                drawCrown((c + .5f) * u, (r + .5f) * u, u * .72f, place + 1)
+            }
+        }
+    }
+}
+
+/** Draws a pawn centred on (cx, cy), [h] pixels tall. Pure canvas drawing, so it is crisp at every size. */
+fun DrawScope.drawPawn(color: Color, cx: Float, cy: Float, h: Float) {
+    val w = h * .8f
+    fun px(x: Float) = cx - w / 2 + x * w
+    fun py(y: Float) = cy - h / 2 + y * h
+    val dark = lerp(color, Color.Black, .38f)
+    val light = lerp(color, Color.White, .5f)
+    val rim = Color.White.copy(alpha = .9f)
+    val line = (h * .028f).coerceAtLeast(1.2f)
+
+    // ground shadow
+    drawOval(Color.Black.copy(alpha = .28f), Offset(px(.06f), py(.84f)), Size(w * .88f, h * .16f))
+
+    // base disc
+    val baseTop = Offset(px(.06f), py(.78f)); val baseSize = Size(w * .88f, h * .17f)
+    drawOval(rim, baseTop, baseSize, style = Stroke(line * 2f))
+    drawOval(Brush.horizontalGradient(listOf(dark, color, light, color, dark), px(.06f), px(.94f)), baseTop, baseSize)
+
+    // body (tapered cone)
+    val body = Path().apply {
+        moveTo(px(.38f), py(.40f))
+        cubicTo(px(.36f), py(.62f), px(.28f), py(.74f), px(.12f), py(.855f))
+        lineTo(px(.88f), py(.855f))
+        cubicTo(px(.72f), py(.74f), px(.64f), py(.62f), px(.62f), py(.40f))
+        close()
+    }
+    drawPath(body, rim, style = Stroke(line * 2f))
+    drawPath(body, Brush.horizontalGradient(listOf(dark, color, light, color, dark), px(.12f), px(.88f)))
+
+    // collar
+    val collarTop = Offset(px(.26f), py(.355f)); val collarSize = Size(w * .48f, h * .10f)
+    drawOval(rim, collarTop, collarSize, style = Stroke(line * 2f))
+    drawOval(Brush.horizontalGradient(listOf(dark, light, color, dark), px(.26f), px(.74f)), collarTop, collarSize)
+
+    // head
+    val headC = Offset(px(.5f), py(.24f)); val headR = w * .23f
+    drawCircle(rim, headR + line, headC)
+    drawCircle(
+        Brush.radialGradient(listOf(Color.White.copy(alpha = .95f), light, color, dark),
+            Offset(headC.x - headR * .35f, headC.y - headR * .4f), headR * 1.5f),
+        headR, headC
+    )
+    drawCircle(Color.White.copy(alpha = .7f), headR * .22f, Offset(headC.x - headR * .38f, headC.y - headR * .42f))
+}
+
+/** Golden crown centred on (cx, cy), [w] wide, with the finishing [place] written on it. */
+fun DrawScope.drawCrown(cx: Float, cy: Float, w: Float, place: Int) {
+    val h = w * .78f
+    fun px(x: Float) = cx - w / 2 + x * w
+    fun py(y: Float) = cy - h / 2 + y * h
+    val crown = Path().apply {
+        moveTo(px(0f), py(1f)); lineTo(px(0f), py(.22f)); lineTo(px(.27f), py(.58f))
+        lineTo(px(.5f), py(.05f)); lineTo(px(.73f), py(.58f)); lineTo(px(1f), py(.22f))
+        lineTo(px(1f), py(1f)); close()
+    }
+    drawPath(crown, Color.Black.copy(alpha = .25f), style = Stroke(w * .07f))
+    drawPath(crown, Brush.verticalGradient(listOf(Color(0xFFFFF176), Color(0xFFFFC107), Color(0xFFFF8F00)), py(0f), py(1f)))
+    drawPath(crown, Color(0xFF8D5B00), style = Stroke(w * .03f))
+    // band and jewels
+    drawRect(Color(0xFFFF8F00).copy(alpha = .55f), Offset(px(0f), py(.84f)), Size(w, h * .16f))
+    for ((x, y) in listOf(0f to .22f, .5f to .05f, 1f to .22f)) {
+        drawCircle(Color(0xFFFFF59D), w * .07f, Offset(px(x), py(y)))
+        drawCircle(Color(0xFF8D5B00), w * .07f, Offset(px(x), py(y)), style = Stroke(w * .02f))
+    }
+    drawIntoCanvas { cv ->
+        val paint = Paint().apply {
+            isAntiAlias = true; color = 0xFF5D3A00.toInt(); textSize = h * .52f
+            textAlign = Paint.Align.CENTER; isFakeBoldText = true
+        }
+        cv.nativeCanvas.drawText(place.toString(), cx, py(.72f), paint)
     }
 }
 
