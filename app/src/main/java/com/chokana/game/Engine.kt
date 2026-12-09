@@ -38,8 +38,8 @@ data class GameState(
 // ---------- Rules ----------
 fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
     val moves = mutableListOf<Move>()
-    val firstHome = pos.indexOf(HOME)
-    if (dice == 1 && firstHome >= 0) moves += Move(firstHome, 1)       // only a 1 brings a token out
+    // only a 1 brings a token out - whichever home token the player taps is the one that moves
+    if (dice == 1) pos.forEachIndexed { i, p -> if (p == HOME) moves += Move(i, 1) }
     pos.forEachIndexed { i, p ->
         // Tokens move freely; the only stop is before the centre (exact roll to land on C3).
         if (p != HOME && p < FINAL && p + dice <= FINAL) moves += Move(i, p + dice)
@@ -142,23 +142,11 @@ object Engine {
 }
 
 // ---------- Token selection helpers ----------
-/** Token ids the current player may tap right now. Any home token can be tapped to bring the next one out. */
-fun movableTokens(s: GameState): Set<Int> {
-    if (s.dice == null) return emptySet()
-    val cur = s.positions[s.current]
-    val ids = mutableSetOf<Int>()
-    for (m in s.legal) {
-        if (cur[m.token] == HOME) { for (i in 0..3) if (cur[i] == HOME) ids += i } else ids += m.token
-    }
-    return ids
-}
+/** Token ids the current player may tap right now. */
+fun movableTokens(s: GameState): Set<Int> = if (s.dice == null) emptySet() else s.legal.map { it.token }.toSet()
 
-/** The legal move triggered by tapping token [id]. */
-fun moveFor(s: GameState, id: Int): Move? {
-    val cur = s.positions[s.current]
-    val token = if (cur[id] == HOME) cur.indexOf(HOME) else id
-    return s.legal.firstOrNull { it.token == token }
-}
+/** The legal move triggered by tapping token [id] (a home token leaves home itself). */
+fun moveFor(s: GameState, id: Int): Move? = s.legal.firstOrNull { it.token == id }
 
 // ---------- Board geometry (5x5 grid, cell units) ----------
 // Yellow home = right-middle, Blue = top-middle, Green = left-middle, Red = bottom-middle.
@@ -178,7 +166,7 @@ fun rot(o: Offset, n: Int): Offset {
 }
 
 /** [height] is the drawn height of the token in cell units (width = height * 32 / 36). */
-data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float, val lift: Float = 0f)
+data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float, val lift: Float = 0f, val golden: Boolean = false)
 
 /**
  * Lays tokens out so they never spill into neighbouring cells:
@@ -233,8 +221,11 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
             }
         }
     }
-    return out
+    return out.map { it.copy(golden = readyToGoInside(s.positions[it.player][it.id])) }
 }
+
+/** True once a token has finished its outer lap (back at its own home box or beyond) and is heading inside. */
+fun readyToGoInside(pos: Int) = pos >= OUTER_END - 1 && pos < FINAL
 
 // ---------- Step-by-step move animation ----------
 /** A token hopping from [from] to [to]; [progress] runs 0..hops (one unit per cell). */
@@ -262,5 +253,5 @@ fun animatedDraw(a: MoveAnim, base: TokenDraw): TokenDraw {
         seq[i + 1] == FINAL -> full + (0.26f - full) * f
         else -> full
     }
-    return base.copy(center = center, height = h, lift = sin(PI * f).toFloat() * .16f)
+    return base.copy(golden = readyToGoInside(seq[i]) || (f >= .5f && readyToGoInside(seq[i + 1])), center = center, height = h, lift = sin(PI * f).toFloat() * .16f)
 }

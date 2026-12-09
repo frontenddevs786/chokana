@@ -96,11 +96,23 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                 val hops = animHops(from, mv.to)
                 val a = Animatable(0f)
                 anim = MoveAnim(state.current, mv.token, from, mv.to)
+                var last = 0
+                Sounds.hop()
                 a.animateTo(hops.toFloat(), tween(hops * 190, easing = LinearEasing)) {
                     anim = anim?.copy(progress = value)
+                    val st = value.toInt()
+                    if (st > last && st < hops) { last = st; Sounds.hop() }
+                }
+                val ns = Engine.move(state, mv)
+                val p = state.current
+                val captured = (0..3).any { q -> q != p && (0..3).any { i -> state.positions[q][i] != HOME && ns.positions[q][i] == HOME } }
+                when {
+                    captured -> Sounds.capture()
+                    mv.to == FINAL -> Sounds.centre()
+                    else -> Sounds.hop()
                 }
                 anim = null
-                update(Engine.move(state, mv))
+                update(ns)
             }
         }
         Spacer(Modifier.height(16.dp))
@@ -110,7 +122,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                 contentAlignment = Alignment.Center
             ) { Text((state.dice ?: state.lastRoll)?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(16.dp))
-            Button(onClick = { update(Engine.roll(state)) }, enabled = state.canRoll && anim == null) { Text("Roll dice") }
+            Button(onClick = { Sounds.roll(); update(Engine.roll(state)) }, enabled = state.canRoll && anim == null) { Text("Roll dice") }
         }
         if (state.pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
@@ -185,9 +197,6 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             drawRect(Color(0xFFC8BDA3), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
         }
 
-        // board frame only; the inner square has no special border
-        drawRect(navy, Offset(0f, 0f), size, style = Stroke(18f))
-        drawRect(gold, Offset(9f, 9f), Size(size.width - 18f, size.height - 18f), style = Stroke(2.5f))
 
         // tokens (back to front), with a soft shadow; movable ones get a highlight ring
         val ids = if (anim == null) movableTokens(state) else emptySet()
@@ -199,7 +208,7 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             val h = t.height * u
             val cx = t.center.x * u
             val cy = t.center.y * u
-            drawPawn(PLAYER_COLORS[t.player], cx, cy, h, t.lift * u)
+            drawPawn(PLAYER_COLORS[t.player], cx, cy, h, t.lift * u, t.golden)
             if (t.player == state.current && t.id in ids) {
                 drawCircle(Color.White, h * .62f, Offset(cx, cy), style = Stroke(6f))
                 drawCircle(ink, h * .62f, Offset(cx, cy), style = Stroke(3f))
@@ -217,7 +226,7 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
 }
 
 /** Draws a pawn centred on (cx, cy), [h] pixels tall. Pure canvas drawing, so it is crisp at every size. */
-fun DrawScope.drawPawn(color: Color, cx: Float, groundY: Float, h: Float, lift: Float = 0f) {
+fun DrawScope.drawPawn(color: Color, cx: Float, groundY: Float, h: Float, lift: Float = 0f, golden: Boolean = false) {
     val cy = groundY - lift
     val w = h * .8f
     fun px(x: Float) = cx - w / 2 + x * w
@@ -251,11 +260,14 @@ fun DrawScope.drawPawn(color: Color, cx: Float, groundY: Float, h: Float, lift: 
     drawOval(rim, collarTop, collarSize, style = Stroke(line * 2f))
     drawOval(Brush.horizontalGradient(listOf(dark, light, color, dark), px(.26f), px(.74f)), collarTop, collarSize)
 
-    // head
+    // head (turns golden once the token has finished its outer lap)
+    val headBase = if (golden) Color(0xFFFFC107) else color
+    val headLight = if (golden) Color(0xFFFFF59D) else light
+    val headDark = if (golden) Color(0xFFB77900) else dark
     val headC = Offset(px(.5f), py(.24f)); val headR = w * .23f
-    drawCircle(rim, headR + line, headC)
+    drawCircle(if (golden) Color(0xFF8D5B00) else rim, headR + line, headC)
     drawCircle(
-        Brush.radialGradient(listOf(Color.White.copy(alpha = .95f), light, color, dark),
+        Brush.radialGradient(listOf(Color.White.copy(alpha = .95f), headLight, headBase, headDark),
             Offset(headC.x - headR * .35f, headC.y - headR * .4f), headR * 1.5f),
         headR, headC
     )
