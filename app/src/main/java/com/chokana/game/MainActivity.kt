@@ -15,8 +15,11 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -45,7 +48,7 @@ fun App() {
 @Composable
 fun HomeScreen(onPlay: () -> Unit) {
     Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text("Ludo", fontSize = 48.sp, fontWeight = FontWeight.Bold)
+        Text("Chokana", fontSize = 48.sp, fontWeight = FontWeight.Bold)
         Text("4 players · dice 1, 2, 3, 4, 8", Modifier.padding(8.dp))
         Spacer(Modifier.height(24.dp))
         Button(onClick = onPlay) { Text("Start Game") }
@@ -54,11 +57,12 @@ fun HomeScreen(onPlay: () -> Unit) {
 
 @Composable
 fun GameScreen(state: GameState, update: (GameState) -> Unit) {
-    // Auto-pass when there is no legal move; auto-play when there is exactly one option.
+    // Only a roll with no possible move is resolved automatically (after a short pause).
+    // Tokens are never moved for the player.
     LaunchedEffect(state) {
-        if (state.dice != null) {
-            if (state.legal.isEmpty()) { delay(1000); update(Engine.pass(state)) }
-            else if (state.legal.size == 1) { delay(500); update(Engine.move(state, state.legal[0])) }
+        if (!state.canRoll && state.legal.isEmpty() && !state.gameOver) {
+            delay(1000)
+            update(Engine.advance(state))
         }
     }
     Column(Modifier.fillMaxSize().padding(12.dp), horizontalAlignment = Alignment.CenterHorizontally) {
@@ -74,15 +78,23 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             Box(
                 Modifier.size(64.dp).background(PLAYER_COLORS[state.current].copy(alpha = .3f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
-            ) { Text(state.dice?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
+            ) { Text((state.dice ?: state.lastRoll)?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(16.dp))
-            Button(onClick = { update(Engine.roll(state)) }, enabled = state.dice == null) { Text("Roll dice") }
+            Button(onClick = { update(Engine.roll(state)) }, enabled = state.canRoll) { Text("Roll dice") }
+        }
+        if (state.pending.isNotEmpty()) {
+            Spacer(Modifier.height(8.dp))
+            Text("Rolled values to use: ${state.pending.joinToString(", ")}", fontSize = 14.sp)
         }
     }
 }
 
 @Composable
 fun Board(state: GameState, onMove: (Move) -> Unit) {
+    val painters = listOf(
+        painterResource(R.drawable.token_yellow), painterResource(R.drawable.token_blue),
+        painterResource(R.drawable.token_green), painterResource(R.drawable.token_red)
+    )
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).pointerInput(state) {
             detectTapGestures { tap ->
@@ -102,49 +114,36 @@ fun Board(state: GameState, onMove: (Move) -> Unit) {
     ) {
         val u = size.width / 5f
         drawRect(Color.White)
-        // inner ring / outer ring shading and grid
-        for (r in 0..4) for (c in 0..4) {
+        for (r in 0..4) for (c in 0..4) {   // outer ring white, inner ring light grey
             val outer = c == 0 || c == 4 || r == 0 || r == 4
             drawRect(if (outer) Color.White else Color(0xFFF0F0F0), Offset(c * u, r * u), Size(u, u))
         }
-        // home boxes (safe), one per colour
-        START.forEachIndexed { p, idx ->
+        START.forEachIndexed { p, idx ->    // home boxes (safe)
             val (c, r) = RING[idx]
             drawRect(PLAYER_COLORS[p], Offset(c * u, r * u), Size(u, u))
         }
-        // centre: four coloured triangles
-        for (p in 0..3) {
+        for (p in 0..3) {                   // centre: four coloured triangles
             val q = listOf(Offset(3f, 2f), Offset(3f, 3f), Offset(2.5f, 2.5f)).map { rot(it, p) * u }
-            drawPath(androidx.compose.ui.graphics.Path().apply {
+            drawPath(Path().apply {
                 moveTo(q[0].x, q[0].y); lineTo(q[1].x, q[1].y); lineTo(q[2].x, q[2].y); close()
             }, PLAYER_COLORS[p])
         }
         for (r in 0..4) for (c in 0..4)
             drawRect(Color(0xFFB0BEC5), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
-        // arrows: each colour's first two outer cells, shared inner-ring corners, and each colour's way into the centre
-        fun arrow(from: Offset, to: Offset, col: Color) {
-            val d = to - from; val len = d.getDistance(); val dir = Offset(d.x / len, d.y / len)
-            val perp = Offset(-dir.y, dir.x)
-            val tip = (from + dir * .3f) * u; val tail = (from - dir * .3f) * u
-            drawLine(col, tail, tip, 6f)
-            drawLine(col, tip, tip - (dir * .2f + perp * .15f) * u, 6f)
-            drawLine(col, tip, tip - (dir * .2f - perp * .15f) * u, 6f)
-        }
-        for (p in 0..3) {
-            for (pos in 1..2) arrow(tokenCenter(p, pos, 0), tokenCenter(p, pos + 1, 0), PLAYER_COLORS[p])
-            arrow(tokenCenter(p, FINAL - 1, 0), Offset(2.5f, 2.5f), PLAYER_COLORS[p])
-        }
-        for (k in listOf(18, 20, 22, 24)) arrow(tokenCenter(0, k, 0), tokenCenter(0, k + 1, 0), Color.DarkGray)
+
         // tokens
         val cur = state.positions[state.current]
         val firstHome = cur.indexOf(HOME)
         val movable = state.legal.map { it.token }.toSet()
         layoutTokens(state).sortedBy { it.radius }.forEach { t ->
-            drawCircle(PLAYER_COLORS[t.player], t.radius * u, t.center * u)
-            drawCircle(Color.Black, t.radius * u, t.center * u, style = Stroke(2f))
+            val h = t.radius * 2.3f * u
+            val w = h * 32f / 36f
+            translate(t.center.x * u - w / 2, t.center.y * u - h / 2) {
+                with(painters[t.player]) { draw(Size(w, h)) }
+            }
             val canMove = t.player == state.current && state.dice != null &&
                 ((cur[t.id] == HOME && state.legal.any { it.token == firstHome }) || (cur[t.id] != HOME && t.id in movable))
-            if (canMove) drawCircle(Color.Black, (t.radius + .08f) * u, t.center * u, style = Stroke(5f))
+            if (canMove) drawCircle(Color.Black, t.radius * 1.25f * u, t.center * u, style = Stroke(5f))
         }
     }
 }

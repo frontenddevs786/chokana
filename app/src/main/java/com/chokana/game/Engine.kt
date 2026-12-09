@@ -2,23 +2,19 @@ package com.chokana.game
 
 import androidx.compose.ui.geometry.Offset
 
-// ---------- Constants ----------
 // Cells use Excel names (A-E columns, 1-5 rows). Yellow home = E3, Blue = C1, Green = A3, Red = C5, centre = C3.
-// Yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16 = entry point, exact roll)
-//   -> E2(17) -> inner ring D2(18) C2 B2 B3 B4 C4 D4 D3(25) -> C3(26 = centre, exact roll)
+// Yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16, own home box) -> E2(17)
+//   -> inner ring D2(18) C2 B2 B3 B4 C4 D4 D3(25) -> C3(26 = centre)
 // Blue, Green and Red follow the same path rotated to their own side.
-const val HOME = -1          // token still in its home yard
-const val ENTRY = 16         // back on its own home box = round complete (exact roll needed to land here)
-const val OUTER_END = 17     // last outer cell on the path (the cell next to home, used to step into the inner ring)
-const val FINAL = 26         // centre cell (exact roll needed); 18..25 = the 8 inner-ring cells
-const val TRACK = 16         // outer ring cells (5x5 board)
+const val HOME = -1          // token still in its home box
+const val OUTER_END = 17     // last outer cell on the path (the cell next to home)
+const val FINAL = 26         // centre cell: the only place that needs an exact roll
+const val TRACK = 16         // outer ring cells
 val DICE_VALUES = listOf(1, 2, 3, 4, 8)
 val NAMES = listOf("Yellow", "Blue", "Green", "Red")          // turn order: right, top, left, bottom (anti-clockwise)
-val START = intArrayOf(0, 4, 8, 12)                            // outer-ring index of each colour's start box
-val SAFE: Set<Int> = START.toSet()                              // highlighted start boxes are safe
+val START = intArrayOf(0, 4, 8, 12)                            // outer-ring index of each colour's home box
 
 fun globalIndex(player: Int, rel: Int) = (START[player] + rel) % TRACK
-fun onOuter(pos: Int) = pos in 1..OUTER_END
 
 // ---------- State ----------
 data class Move(val token: Int, val to: Int)
@@ -26,8 +22,12 @@ data class Move(val token: Int, val to: Int)
 data class GameState(
     val positions: List<List<Int>> = List(4) { List(4) { HOME } },
     val current: Int = 0,
-    val dice: Int? = null,                 // null = waiting for roll
-    val legal: List<Move> = emptyList(),
+    val canRoll: Boolean = true,
+    val dice: Int? = null,                 // value being applied right now (player must tap a token)
+    val legal: List<Move> = emptyList(),   // moves available for [dice]
+    val pending: List<Int> = emptyList(),  // rolled values not used yet (e.g. a 4 rolled before any token is out)
+    val extra: Int = 0,                    // extra rolls still owed to the current player
+    val lastRoll: Int? = null,
     val ranking: List<Int> = emptyList(),  // player indices, 1st..4th
     val gameOver: Boolean = false,
     val message: String = "Yellow's turn - roll the dice"
@@ -35,79 +35,107 @@ data class GameState(
 
 // ---------- Rules ----------
 fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
+    val moves = mutableListOf<Move>()
     val firstHome = pos.indexOf(HOME)
-    // Only a 1 brings a token out; with tokens still at home, a 1 is used to enter one.
-    if (dice == 1 && firstHome >= 0) return listOf(Move(firstHome, 1))   // lands on the first outer cell after its home box
-    return pos.mapIndexedNotNull { i, p ->
-        when {
-            p == HOME || p >= FINAL -> null
-            p < ENTRY -> if (p + dice <= ENTRY) Move(i, p + dice) else null   // exact roll to land on the home box
-            else -> if (p + dice <= FINAL) Move(i, p + dice) else null        // step by step, exact roll into the centre
-        }
+    if (dice == 1 && firstHome >= 0) moves += Move(firstHome, 1)       // only a 1 brings a token out
+    pos.forEachIndexed { i, p ->
+        // Tokens move freely; the only stop is before the centre (exact roll to land on C3).
+        if (p != HOME && p < FINAL && p + dice <= FINAL) moves += Move(i, p + dice)
     }
+    return moves
 }
+
+/** Board cell (col,row) of a token position on the outer ring or inner ring, null for home/centre. */
+fun cellOf(p: Int, pos: Int): Pair<Int, Int>? = when {
+    pos in 1..OUTER_END -> RING[globalIndex(p, pos)]
+    pos in 18 until FINAL -> INNER[pos - 18].let { rotCell(it, p) }
+    else -> null
+}
+
+fun rotCell(c: Pair<Int, Int>, n: Int): Pair<Int, Int> {
+    var x = c.first; var y = c.second
+    repeat(n) { val nx = y; val ny = 4 - x; x = nx; y = ny }
+    return x to y
+}
+
+val SAFE_CELLS: Set<Pair<Int, Int>> = START.map { RING[it] }.toSet()   // the four home boxes
 
 object Engine {
     fun roll(s: GameState, value: Int = DICE_VALUES.random()): GameState {
-        if (s.gameOver || s.dice != null) return s
-        val moves = legalMoves(s.positions[s.current], value)
+        if (s.gameOver || !s.canRoll) return s
+        val extra = s.extra + if (value == 4 || value == 8) 1 else 0
+        val ns = s.copy(canRoll = false, pending = s.pending + value, extra = extra, lastRoll = value)
+        val o = options(ns)
         val who = NAMES[s.current]
-        return s.copy(
-            dice = value, legal = moves,
-            message = if (moves.isEmpty()) "$who rolled $value - no move" else "$who rolled $value - tap a token"
-        )
+        return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$who rolled $value - tap a token to move ${o.first}")
+        else ns.copy(dice = null, legal = emptyList(), message = "$who rolled $value - no move")
     }
 
-    fun pass(s: GameState): GameState {
-        val n = nextPlayer(s.ranking, s.current)
-        return s.copy(dice = null, legal = emptyList(), current = n, message = "${NAMES[n]}'s turn - roll the dice")
-    }
+    /** Called after a roll that left nothing to move: roll again if an extra roll is owed, otherwise next player. */
+    fun advance(s: GameState): GameState = finish(s)
 
     fun move(s: GameState, m: Move): GameState {
-        val dice = s.dice ?: return s
+        val v = s.dice ?: return s
         if (m !in s.legal) return s
         val p = s.current
         val pos = s.positions.map { it.toMutableList() }
         pos[p][m.token] = m.to
 
-        // Capture: only on outer, non-safe cells. Safe boxes and inner paths are protected.
+        // Capture on any outer or inner cell except the home boxes; the centre is protected.
         var captured = 0
-        if (onOuter(m.to)) {
-            val g = globalIndex(p, m.to)
-            if (g !in SAFE) {
-                for (q in 0..3) if (q != p) for (i in 0..3) {
-                    val qp = pos[q][i]
-                    if (onOuter(qp) && globalIndex(q, qp) == g) { pos[q][i] = HOME; captured++ }
-                }
+        val cell = cellOf(p, m.to)
+        if (cell != null && cell !in SAFE_CELLS) {
+            for (q in 0..3) if (q != p) for (i in 0..3) {
+                val qp = pos[q][i]
+                if (qp != HOME && cellOf(q, qp) == cell) { pos[q][i] = HOME; captured++ }
             }
         }
+        val extra = s.extra + if (captured > 0 && m.to >= 18) 1 else 0   // capturing in the inner ring = extra roll
 
         var ranking = s.ranking
         if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
         val newPos = pos.map { it.toList() }
 
-        // Three finished -> last player loses automatically, game ends immediately.
-        if (ranking.size >= 3) {
+        if (ranking.size >= 3) {   // three finished -> the last player loses, game ends immediately
             val last = (0..3).first { it !in ranking }
             return s.copy(
-                positions = newPos, dice = null, legal = emptyList(),
+                positions = newPos, dice = null, legal = emptyList(), pending = emptyList(),
                 ranking = ranking + last, gameOver = true, message = "Game over"
             )
         }
 
-        val extra = (dice == 4 || dice == 8) && p !in ranking   // extra roll, even after a capture
-        val next = if (extra) p else nextPlayer(ranking, p)
-        val note = buildString {
-            if (captured > 0) append("Captured! ")
-            append(if (extra) "${NAMES[p]} rolls again" else "${NAMES[next]}'s turn - roll the dice")
-        }
-        return s.copy(positions = newPos, dice = null, legal = emptyList(), current = next, ranking = ranking, message = note)
+        val pending = s.pending.toMutableList().also { it.remove(v) }
+        val ns = s.copy(positions = newPos, pending = pending, extra = extra, ranking = ranking, dice = null, legal = emptyList())
+        val note = if (captured > 0) "Captured! " else ""
+        if (p in ranking) return pass(ns).let { it.copy(message = note + it.message) }
+        val o = options(ns)
+        return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$note${NAMES[p]}: tap a token to move ${o.first}")
+        else finish(ns.copy(pending = emptyList())).let { it.copy(message = note + it.message) }
     }
 
-    private fun nextPlayer(ranking: List<Int>, from: Int): Int {
-        var n = from
-        repeat(4) { n = (n + 1) % 4; if (n !in ranking) return n }
-        return from
+    /** First stored value (oldest first) that has a legal move. */
+    private fun options(s: GameState): Pair<Int, List<Move>>? {
+        for (v in s.pending.distinct()) {
+            val m = legalMoves(s.positions[s.current], v)
+            if (m.isNotEmpty()) return v to m
+        }
+        return null
+    }
+
+    private fun finish(s: GameState): GameState {
+        val p = s.current
+        return if (s.extra > 0 && p !in s.ranking)
+            s.copy(extra = s.extra - 1, canRoll = true, dice = null, legal = emptyList(), message = "${NAMES[p]} rolls again")
+        else pass(s)
+    }
+
+    private fun pass(s: GameState): GameState {
+        var n = s.current
+        for (k in 1..4) { val c = (s.current + k) % 4; if (c !in s.ranking) { n = c; break } }
+        return s.copy(
+            current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
+            extra = 0, lastRoll = null, message = "${NAMES[n]}'s turn - roll the dice"
+        )
     }
 }
 
@@ -117,7 +145,7 @@ val RING: List<Pair<Int, Int>> = listOf(          // anti-clockwise; index 0 = Y
     4 to 2, 4 to 1, 4 to 0, 3 to 0, 2 to 0, 1 to 0, 0 to 0, 0 to 1,
     0 to 2, 0 to 3, 0 to 4, 1 to 4, 2 to 4, 3 to 4, 4 to 4, 4 to 3
 )
-val INNER: List<Pair<Int, Int>> = listOf(                 // Yellow: D2 C2 B2 B3 B4 C4 D4 D3 (rotated for the other colours)
+val INNER: List<Pair<Int, Int>> = listOf(         // Yellow: D2 C2 B2 B3 B4 C4 D4 D3 (rotated for the other colours)
     3 to 1, 2 to 1, 1 to 1, 1 to 2, 1 to 3, 2 to 3, 3 to 3, 3 to 2
 )
 
@@ -145,7 +173,7 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
         val n = group.size
         group.mapIndexed { k, (p, i, _) ->
             when {
-                s.positions[p][i] == FINAL -> TokenDraw(p, i, c, 0.07f)
+                s.positions[p][i] == FINAL -> TokenDraw(p, i, c, 0.1f)
                 n == 1 -> TokenDraw(p, i, c, 0.3f)
                 else -> {
                     val a = 2 * Math.PI * k / n + Math.PI / 4
