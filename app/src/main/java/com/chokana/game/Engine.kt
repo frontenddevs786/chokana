@@ -90,7 +90,7 @@ object Engine {
                 if (qp != HOME && cellOf(q, qp) == cell) { pos[q][i] = HOME; captured++ }
             }
         }
-        val extra = s.extra + if (captured > 0 && m.to >= 18) 1 else 0   // capturing in the inner ring = extra roll
+        val extra = s.extra + if (captured > 0) 1 else 0   // any capture = one extra roll
 
         var ranking = s.ranking
         if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
@@ -106,7 +106,7 @@ object Engine {
 
         val pending = s.pending.toMutableList().also { it.remove(v) }
         val ns = s.copy(positions = newPos, pending = pending, extra = extra, ranking = ranking, dice = null, legal = emptyList())
-        val note = if (captured > 0) "Captured! " else ""
+        val note = if (captured > 0) "Captured! Extra roll earned. " else ""
         if (p in ranking) return pass(ns).let { it.copy(message = note + it.message) }
         val o = options(ns)
         return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$note${NAMES[p]}: tap a token to move ${o.first}")
@@ -139,6 +139,25 @@ object Engine {
     }
 }
 
+// ---------- Token selection helpers ----------
+/** Token ids the current player may tap right now. Any home token can be tapped to bring the next one out. */
+fun movableTokens(s: GameState): Set<Int> {
+    if (s.dice == null) return emptySet()
+    val cur = s.positions[s.current]
+    val ids = mutableSetOf<Int>()
+    for (m in s.legal) {
+        if (cur[m.token] == HOME) { for (i in 0..3) if (cur[i] == HOME) ids += i } else ids += m.token
+    }
+    return ids
+}
+
+/** The legal move triggered by tapping token [id]. */
+fun moveFor(s: GameState, id: Int): Move? {
+    val cur = s.positions[s.current]
+    val token = if (cur[id] == HOME) cur.indexOf(HOME) else id
+    return s.legal.firstOrNull { it.token == token }
+}
+
 // ---------- Board geometry (5x5 grid, cell units) ----------
 // Yellow home = right-middle, Blue = top-middle, Green = left-middle, Red = bottom-middle.
 val RING: List<Pair<Int, Int>> = listOf(          // anti-clockwise; index 0 = Yellow home box
@@ -156,30 +175,58 @@ fun rot(o: Offset, n: Int): Offset {
     return Offset(x, y)
 }
 
-fun tokenCenter(p: Int, pos: Int, id: Int): Offset = when {
-    pos == HOME -> RING[START[p]].let { Offset(it.first + .5f, it.second + .5f) }
-    pos <= OUTER_END -> RING[globalIndex(p, pos)].let { Offset(it.first + .5f, it.second + .5f) }
-    pos < FINAL -> INNER[pos - 18].let { rot(Offset(it.first + .5f, it.second + .5f), p) }
-    else -> rot(Offset(2.8f, 2.5f + (id - 1.5f) * .15f), p)   // inside the colour's triangle in the centre
-}
+/** [height] is the drawn height of the token in cell units (width = height * 32 / 36). */
+data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float)
 
-data class TokenDraw(val player: Int, val id: Int, val center: Offset, val radius: Float)
-
+/**
+ * Lays tokens out so they never spill into neighbouring cells:
+ *  - tokens waiting at home keep a fixed 2x2 slot (by id) inside their home box;
+ *  - several tokens sharing any other cell are arranged in a neat grid and shrunk to fit;
+ *  - finished tokens sit in their colour's triangle in the centre.
+ */
 fun layoutTokens(s: GameState): List<TokenDraw> {
-    val all = buildList {
-        for (p in 0..3) for (i in 0..3) add(Triple(p, i, tokenCenter(p, s.positions[p][i], i)))
+    val out = mutableListOf<TokenDraw>()
+    val byCell = LinkedHashMap<Pair<Int, Int>, MutableList<Pair<Int, Int>>>()   // cell -> (player, id)
+    for (p in 0..3) {
+        val finished = (0..3).filter { s.positions[p][it] == FINAL }
+        finished.forEachIndexed { k, id ->
+            val c = rot(Offset(2.8f, 2.5f + (k - (finished.size - 1) / 2f) * .12f), p)
+            out += TokenDraw(p, id, c, 0.26f)
+        }
+        for (id in 0..3) {
+            val pos = s.positions[p][id]
+            if (pos == FINAL) continue
+            val cell = if (pos == HOME) RING[START[p]] else (cellOf(p, pos) ?: continue)
+            byCell.getOrPut(cell) { mutableListOf() }.add(p to id)
+        }
     }
-    return all.groupBy { it.third }.flatMap { (c, group) ->
-        val n = group.size
-        group.mapIndexed { k, (p, i, _) ->
-            when {
-                s.positions[p][i] == FINAL -> TokenDraw(p, i, c, 0.1f)
-                n == 1 -> TokenDraw(p, i, c, 0.3f)
-                else -> {
-                    val a = 2 * Math.PI * k / n + Math.PI / 4
-                    TokenDraw(p, i, Offset(c.x + 0.24f * Math.cos(a).toFloat(), c.y + 0.24f * Math.sin(a).toFloat()), 0.18f)
-                }
+    for ((cell, items) in byCell) {
+        val cx = cell.first + .5f
+        val cy = cell.second + .5f
+        val owner = START.indexOfFirst { RING[it] == cell }
+        val onlyWaiting = owner >= 0 && items.all { it.first == owner && s.positions[owner][it.second] == HOME }
+        if (onlyWaiting) {
+            for ((p, id) in items) {
+                val dx = if (id % 2 == 0) -.22f else .22f
+                val dy = if (id / 2 == 0) -.22f else .22f
+                out += TokenDraw(p, id, Offset(cx + dx, cy + dy), 0.42f)
+            }
+        } else {
+            val n = items.size
+            val cols = Math.ceil(Math.sqrt(n.toDouble())).toInt()
+            val rows = (n + cols - 1) / cols
+            val slotW = 0.9f / cols
+            val slotH = 0.9f / rows
+            val h = minOf(0.72f, slotH * 0.98f, slotW * 36f / 32f * 0.98f)
+            items.forEachIndexed { k, (p, id) ->
+                val col = k % cols
+                val row = k / cols
+                val inRow = minOf(cols, n - row * cols)
+                val x = cx + (col - (inRow - 1) / 2f) * slotW
+                val y = cy + (row - (rows - 1) / 2f) * slotH
+                out += TokenDraw(p, id, Offset(x, y), h)
             }
         }
     }
+    return out
 }
