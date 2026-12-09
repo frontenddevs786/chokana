@@ -23,7 +23,7 @@ data class Move(val token: Int, val to: Int)
 
 data class GameState(
     val positions: List<List<Int>> = List(4) { List(4) { HOME } },
-    val current: Int = 0,
+    val current: Int = 3,                  // Red (index 3) always starts
     val canRoll: Boolean = true,
     val dice: Int? = null,                 // value being applied right now (player must tap a token)
     val legal: List<Move> = emptyList(),   // moves available for [dice]
@@ -32,8 +32,19 @@ data class GameState(
     val lastRoll: Int? = null,
     val ranking: List<Int> = emptyList(),  // player indices, 1st..4th
     val gameOver: Boolean = false,
-    val message: String = "Yellow's turn - roll the dice"
+    val message: String = "Red's turn - roll the dice",
+    val players: List<Int> = listOf(0, 1, 2, 3),   // colours in this game (indices into NAMES)
+    val teams: Boolean = false                      // companion mode: Yellow+Green vs Blue+Red
 )
+
+/** Single mode: 2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all. Companion mode is always 4 players. */
+fun newGame(count: Int, teams: Boolean): GameState {
+    val pl = if (teams) listOf(0, 1, 2, 3) else when (count) { 2 -> listOf(1, 3); 3 -> listOf(0, 1, 3); else -> listOf(0, 1, 2, 3) }
+    return GameState(players = pl, teams = teams)
+}
+
+/** Companions: Yellow(0)+Green(2) and Blue(1)+Red(3). */
+fun teamOf(p: Int) = p % 2
 
 // ---------- Rules ----------
 fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
@@ -87,7 +98,7 @@ object Engine {
         var captured = 0
         val cell = cellOf(p, m.to)
         if (cell != null && cell !in SAFE_CELLS) {
-            for (q in 0..3) if (q != p) for (i in 0..3) {
+            for (q in 0..3) if (q != p && !(s.teams && teamOf(q) == teamOf(p))) for (i in 0..3) {
                 val qp = pos[q][i]
                 if (qp != HOME && cellOf(q, qp) == cell) { pos[q][i] = HOME; captured++ }
             }
@@ -98,11 +109,13 @@ object Engine {
         if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
         val newPos = pos.map { it.toList() }
 
-        if (ranking.size >= 3) {   // three finished -> the last player loses, game ends immediately
-            val last = (0..3).first { it !in ranking }
+        // single mode: everyone but the last player finishes; companion mode: a team wins when both partners finish
+        val over = if (s.teams) (0 in ranking && 2 in ranking) || (1 in ranking && 3 in ranking)
+                   else ranking.size >= s.players.size - 1
+        if (over) {
             return s.copy(
                 positions = newPos, dice = null, legal = emptyList(), pending = emptyList(),
-                ranking = ranking + last, gameOver = true, message = "Game over"
+                ranking = ranking + s.players.filter { it !in ranking }, gameOver = true, message = "Game over"
             )
         }
 
@@ -133,7 +146,7 @@ object Engine {
 
     private fun pass(s: GameState): GameState {
         var n = s.current
-        for (k in 1..4) { val c = (s.current + k) % 4; if (c !in s.ranking) { n = c; break } }
+        for (k in 1..4) { val c = (s.current + k) % 4; if (c !in s.ranking && c in s.players) { n = c; break } }
         return s.copy(
             current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
             extra = 0, lastRoll = null, message = "${NAMES[n]}'s turn - roll the dice"
@@ -177,7 +190,7 @@ data class TokenDraw(val player: Int, val id: Int, val center: Offset, val heigh
 fun layoutTokens(s: GameState): List<TokenDraw> {
     val out = mutableListOf<TokenDraw>()
     val byCell = LinkedHashMap<Pair<Int, Int>, MutableList<Pair<Int, Int>>>()   // cell -> (player, id)
-    for (p in 0..3) {
+    for (p in s.players) {
         val finished = (0..3).filter { s.positions[p][it] == FINAL }
         finished.forEachIndexed { k, id ->
             val c = rot(Offset(2.8f, 2.5f + (k - (finished.size - 1) / 2f) * .12f), p)

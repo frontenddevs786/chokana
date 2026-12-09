@@ -32,6 +32,25 @@ import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.tween
 import android.graphics.Paint
+import androidx.activity.compose.BackHandler
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.res.imageResource
+import androidx.compose.ui.text.style.TextAlign
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.withContext
+import kotlin.math.PI
+import kotlin.math.max
+import kotlin.math.sin
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 
@@ -44,24 +63,180 @@ class MainActivity : ComponentActivity() {
     }
 }
 
+val NAVY = Color(0xFF14213D)
+val NAVY_DARK = Color(0xFF0B132B)
+val GOLD = Color(0xFFFFC107)
+val BG_BRUSH = Brush.verticalGradient(listOf(Color(0xFF1F3A5F), NAVY, NAVY_DARK))
+
+data class Setup(val teams: Boolean = false, val count: Int = 4)
+
 @Composable
 fun App() {
-    var screen by remember { mutableStateOf("home") }
+    var screen by remember { mutableStateOf("splash") }
+    var setup by remember { mutableStateOf(Setup()) }
     var state by remember { mutableStateOf(GameState()) }
+    BackHandler(enabled = screen == "setup" || screen == "game") { screen = "home" }
     when {
-        screen == "home" -> HomeScreen { state = GameState(); screen = "game" }
-        state.gameOver -> GameOverScreen(state, onNew = { state = GameState() }, onHome = { screen = "home" })
+        screen == "splash" -> SplashScreen { screen = "home" }
+        screen == "home" -> HomeScreen { screen = "setup" }
+        screen == "setup" -> SetupScreen(setup, onChange = { setup = it }, onBack = { screen = "home" }) {
+            state = newGame(setup.count, setup.teams); screen = "game"
+        }
+        state.gameOver -> GameOverScreen(state, onNew = { state = newGame(setup.count, setup.teams) }, onHome = { screen = "home" })
         else -> GameScreen(state) { state = it }
     }
 }
 
+/** App icon zooming in and out while the sounds are prepared. */
 @Composable
-fun HomeScreen(onPlay: () -> Unit) {
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text("Chokana", fontSize = 48.sp, fontWeight = FontWeight.Bold)
-        Text("4 players · dice 1, 2, 3, 4, 8", Modifier.padding(8.dp))
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onPlay) { Text("Start Game") }
+fun SplashScreen(onLoaded: () -> Unit) {
+    val icon = ImageBitmap.imageResource(R.drawable.icon_art)
+    val pulse = rememberInfiniteTransition(label = "splash")
+    val scale by pulse.animateFloat(
+        0.78f, 1.14f,
+        infiniteRepeatable(tween(750, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "zoom"
+    )
+    LaunchedEffect(Unit) {
+        val t0 = System.currentTimeMillis()
+        withContext(Dispatchers.Default) { Sounds.preload() }
+        val left = 2400 - (System.currentTimeMillis() - t0)      // always show a few full zoom cycles
+        if (left > 0) delay(left)
+        onLoaded()
+    }
+    Box(Modifier.fillMaxSize().background(BG_BRUSH), contentAlignment = Alignment.Center) {
+        Column(horizontalAlignment = Alignment.CenterHorizontally) {
+            Image(icon, "Chokana", Modifier.size(150.dp).scale(scale))
+            Spacer(Modifier.height(36.dp))
+            Text("CHOKANA", color = Color.White, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 6.sp)
+            Spacer(Modifier.height(6.dp))
+            Text("Loading…", color = Color.White.copy(alpha = .6f), fontSize = 14.sp)
+        }
+    }
+}
+
+@Composable
+fun HomeScreen(onStart: () -> Unit) {
+    val t by rememberInfiniteTransition(label = "home").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(1800, easing = androidx.compose.animation.core.LinearEasing)), label = "bob"
+    )
+    Box(Modifier.fillMaxSize().background(BG_BRUSH)) {
+        Column(Modifier.fillMaxSize().padding(28.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Canvas(Modifier.fillMaxWidth().height(190.dp)) {
+                val h = size.height * .52f
+                val gap = size.width / 4.6f
+                val x0 = size.width / 2 - gap * 1.5f
+                drawCrown(size.width / 2, size.height * .17f, h * .85f, 1)
+                for (p in 0..3) {
+                    val lift = max(0f, sin(2 * PI * (t + p * .22f)).toFloat()) * h * .16f
+                    drawPawn(PLAYER_COLORS[p], x0 + gap * p, size.height * .70f, h, lift, golden = false)
+                }
+            }
+            Spacer(Modifier.height(20.dp))
+            Text("CHOKANA", color = Color.White, fontSize = 46.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 8.sp)
+            Spacer(Modifier.height(6.dp))
+            Text("The classic race to the centre", color = GOLD, fontSize = 16.sp, letterSpacing = 1.sp)
+            Spacer(Modifier.height(54.dp))
+            Button(
+                onClick = onStart,
+                modifier = Modifier.fillMaxWidth().height(60.dp),
+                shape = RoundedCornerShape(30.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK),
+                elevation = ButtonDefaults.buttonElevation(defaultElevation = 8.dp)
+            ) { Text("Start New Game", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(18.dp))
+            Text("Single or companion mode · 2 to 4 players", color = Color.White.copy(alpha = .6f), fontSize = 13.sp)
+        }
+    }
+}
+
+@Composable
+fun ModeCard(title: String, subtitle: String, selected: Boolean, onClick: () -> Unit, content: @Composable () -> Unit = {}) {
+    Surface(
+        shape = RoundedCornerShape(20.dp),
+        color = if (selected) Color.White.copy(alpha = .14f) else Color.White.copy(alpha = .06f),
+        border = BorderStroke(if (selected) 2.5.dp else 1.dp, if (selected) GOLD else Color.White.copy(alpha = .25f)),
+        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable(onClick = onClick)
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(22.dp).clip(RoundedCornerShape(11.dp))
+                        .background(if (selected) GOLD else Color.Transparent)
+                        .border(2.dp, if (selected) GOLD else Color.White.copy(alpha = .5f), RoundedCornerShape(11.dp))
+                )
+                Spacer(Modifier.width(12.dp))
+                Text(title, color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            }
+            Spacer(Modifier.height(6.dp))
+            Text(subtitle, color = Color.White.copy(alpha = .7f), fontSize = 14.sp)
+            if (selected) { Spacer(Modifier.height(14.dp)); content() }
+        }
+    }
+}
+
+@Composable
+fun TeamChips(a: Int, b: Int) {
+    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .1f)).padding(horizontal = 12.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically) {
+        for (p in listOf(a, b)) {
+            Box(Modifier.size(18.dp).background(PLAYER_COLORS[p], RoundedCornerShape(9.dp)).border(1.5.dp, Color.White, RoundedCornerShape(9.dp)))
+            Spacer(Modifier.width(6.dp))
+        }
+        Text("${NAMES[a]} & ${NAMES[b]}", color = Color.White, fontSize = 14.sp)
+    }
+}
+
+@Composable
+fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onPlay: () -> Unit) {
+    Box(Modifier.fillMaxSize().background(BG_BRUSH)) {
+        Column(Modifier.fillMaxSize().padding(24.dp)) {
+            TextButton(onClick = onBack) { Text("← Back", color = Color.White.copy(alpha = .8f), fontSize = 16.sp) }
+            Spacer(Modifier.height(8.dp))
+            Text("Choose game mode", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(22.dp))
+            ModeCard("Single Mode", "Every player plays for themselves.", !setup.teams, { onChange(setup.copy(teams = false)) }) {
+                Text("Number of players", color = Color.White, fontSize = 14.sp)
+                Spacer(Modifier.height(8.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
+                    for (n in 2..4) {
+                        val sel = setup.count == n
+                        Surface(
+                            shape = RoundedCornerShape(14.dp),
+                            color = if (sel) GOLD else Color.White.copy(alpha = .12f),
+                            modifier = Modifier.weight(1f).height(52.dp).clip(RoundedCornerShape(14.dp))
+                                .clickable { onChange(setup.copy(count = n)) }
+                        ) {
+                            Box(contentAlignment = Alignment.Center) {
+                                Text("$n players", fontWeight = FontWeight.Bold, fontSize = 15.sp, color = if (sel) NAVY_DARK else Color.White)
+                            }
+                        }
+                    }
+                }
+                Spacer(Modifier.height(10.dp))
+                Text(
+                    when (setup.count) { 2 -> "Red and Blue play."; 3 -> "Red, Yellow and Blue play."; else -> "Red, Yellow, Blue and Green play." },
+                    color = Color.White.copy(alpha = .6f), fontSize = 12.sp
+                )
+            }
+            Spacer(Modifier.height(16.dp))
+            ModeCard("Companion Mode", "4 players in two teams. Partners never capture each other, and a team wins when both partners finish.",
+                setup.teams, { onChange(setup.copy(teams = true, count = 4)) }) {
+                Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+                    TeamChips(0, 2)
+                    Text("vs", color = Color.White.copy(alpha = .7f))
+                    TeamChips(1, 3)
+                }
+            }
+            Spacer(Modifier.weight(1f))
+            Text("Red always starts.", color = Color.White.copy(alpha = .6f), fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
+            Spacer(Modifier.height(10.dp))
+            Button(
+                onClick = onPlay,
+                modifier = Modifier.fillMaxWidth().height(58.dp),
+                shape = RoundedCornerShape(29.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK)
+            ) { Text("Play", fontSize = 20.sp, fontWeight = FontWeight.Bold) }
+        }
     }
 }
 
@@ -164,7 +339,8 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
         // home boxes: bevelled colour tile with four recessed token slots
         START.forEachIndexed { p, idx ->
             val (c, r) = RING[idx]
-            val col = PLAYER_COLORS[p]
+            val active = p in state.players
+            val col = if (active) PLAYER_COLORS[p] else lerp(PLAYER_COLORS[p], Color(0xFFE6E2D6), .8f)
             val o = Offset(c * u, r * u)
             drawRect(
                 Brush.linearGradient(listOf(lerp(col, Color.White, .25f), col, lerp(col, Color.Black, .25f)), o, Offset(o.x + u, o.y + u)),
@@ -172,7 +348,7 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             )
             drawRect(Color.White.copy(alpha = .55f), Offset(o.x + 6f, o.y + 6f), Size(u - 12f, u - 12f), style = Stroke(3f))
             val rad = .19f * u
-            for (dy in listOf(-.22f, .22f)) for (dx in listOf(-.22f, .22f)) {
+            if (active) for (dy in listOf(-.22f, .22f)) for (dx in listOf(-.22f, .22f)) {
                 val centre = Offset((c + .5f + dx) * u, (r + .5f + dy) * u)
                 drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = .10f), Color.Black.copy(alpha = .38f)), centre, rad), rad, centre)
                 drawCircle(Color.White.copy(alpha = .65f), rad, centre, style = Stroke(2.5f))
@@ -185,7 +361,7 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             val tri = Path().apply {
                 moveTo(q[0].x, q[0].y); lineTo(q[1].x, q[1].y); lineTo(q[2].x, q[2].y); close()
             }
-            drawPath(tri, PLAYER_COLORS[p])
+            drawPath(tri, if (p in state.players) PLAYER_COLORS[p] else lerp(PLAYER_COLORS[p], Color(0xFFE6E2D6), .8f))
             drawPath(tri, Color.White, style = Stroke(3f))
         }
         drawRect(navy, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(7f))
@@ -307,20 +483,50 @@ fun DrawScope.drawCrown(cx: Float, cy: Float, w: Float, place: Int) {
 
 @Composable
 fun GameOverScreen(state: GameState, onNew: () -> Unit, onHome: () -> Unit) {
-    val labels = listOf("1st Place – Winner", "2nd Place – Runner-up", "3rd Place – Third place", "4th Place – Loser")
-    Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-        Text("Game Over", fontSize = 36.sp, fontWeight = FontWeight.Bold)
-        Spacer(Modifier.height(20.dp))
-        state.ranking.forEachIndexed { i, p ->
-            Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(22.dp).background(PLAYER_COLORS[p], RoundedCornerShape(11.dp)))
-                Spacer(Modifier.width(10.dp))
-                Text("${labels[i]}: ${NAMES[p]}", fontSize = 18.sp)
+    val n = state.ranking.size
+    fun label(i: Int) = when {
+        i == 0 -> "1st Place – Winner"
+        i == n - 1 -> "${i + 1}${if (i == 1) "nd" else if (i == 2) "rd" else "th"} Place – Loser"
+        i == 1 -> "2nd Place – Runner-up"
+        else -> "3rd Place – Third place"
+    }
+    Box(Modifier.fillMaxSize().background(BG_BRUSH)) {
+        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            Text("Game Over", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
+            Spacer(Modifier.height(22.dp))
+            if (state.teams) {
+                val win = (0..1).first { t -> (0..3).filter { it % 2 == t }.all { p -> state.positions[p].all { it == FINAL } } }
+                val teamLine = { t: Int -> "${NAMES[t]} & ${NAMES[t + 2]}" }
+                val (a, b) = if (win == 0) 0 to 1 else 1 to 0
+                for ((t, title) in listOf(a to "Winner team", b to "Runner-up team")) {
+                    Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        for (p in listOf(t, t + 2)) {
+                            Box(Modifier.size(22.dp).background(PLAYER_COLORS[p], RoundedCornerShape(11.dp)).border(1.5.dp, Color.White, RoundedCornerShape(11.dp)))
+                            Spacer(Modifier.width(6.dp))
+                        }
+                        Spacer(Modifier.width(4.dp))
+                        Text("$title: ${teamLine(t)}", color = Color.White, fontSize = 18.sp)
+                    }
+                }
+            } else {
+                state.ranking.forEachIndexed { i, p ->
+                    Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(22.dp).background(PLAYER_COLORS[p], RoundedCornerShape(11.dp)).border(1.5.dp, Color.White, RoundedCornerShape(11.dp)))
+                        Spacer(Modifier.width(10.dp))
+                        Text("${label(i)}: ${NAMES[p]}", color = Color.White, fontSize = 18.sp)
+                    }
+                }
             }
+            Spacer(Modifier.height(30.dp))
+            Button(
+                onClick = onNew, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
+                colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK)
+            ) { Text("Start New Game", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
+            Spacer(Modifier.height(10.dp))
+            OutlinedButton(
+                onClick = onHome, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
+                border = BorderStroke(1.5.dp, Color.White.copy(alpha = .6f))
+            ) { Text("Back to Home", color = Color.White, fontSize = 18.sp) }
         }
-        Spacer(Modifier.height(24.dp))
-        Button(onClick = onNew) { Text("Start New Game") }
-        Spacer(Modifier.height(8.dp))
-        OutlinedButton(onClick = onHome) { Text("Back to Home") }
     }
 }

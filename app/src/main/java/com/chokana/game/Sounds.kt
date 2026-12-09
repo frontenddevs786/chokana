@@ -77,6 +77,9 @@ object Sounds {
         } catch (_: Exception) { /* sound is optional */ }
     }
 
+    /** Builds every sound up front (called while the splash screen is showing). */
+    fun preload() { hopBuf; captureBuf; centreBuf; rollBuf }
+
     fun hop() = play(hopBuf)
     fun capture() = play(captureBuf)
     fun centre() = play(centreBuf)

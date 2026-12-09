@@ -1,0 +1,7 @@
+<resources>
+    <style name="Theme.Chokana" parent="android:Theme.Material.Light.NoActionBar">
+        <item name="android:windowBackground">@color/chokana_navy</item>
+        <item name="android:statusBarColor">@color/chokana_navy</item>
+        <item name="android:navigationBarColor">@color/chokana_navy</item>
+    </style>
+</resources>
