@@ -92,7 +92,7 @@ object Engine {
                 if (qp != HOME && cellOf(q, qp) == cell) { pos[q][i] = HOME; captured++ }
             }
         }
-        val extra = s.extra + if (captured > 0) 1 else 0   // any capture = one extra roll
+        val extra = s.extra   // captures and reaching the centre give no extra roll; only a rolled 4 or 8 does
 
         var ranking = s.ranking
         if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
@@ -108,7 +108,7 @@ object Engine {
 
         val pending = s.pending.toMutableList().also { it.remove(v) }
         val ns = s.copy(positions = newPos, pending = pending, extra = extra, ranking = ranking, dice = null, legal = emptyList())
-        val note = if (captured > 0) "Captured! Extra roll earned. " else ""
+        val note = if (captured > 0) "Captured! " else ""
         if (p in ranking) return pass(ns).let { it.copy(message = note + it.message) }
         val o = options(ns)
         return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$note${NAMES[p]}: tap a token to move ${o.first}")
@@ -178,7 +178,7 @@ fun rot(o: Offset, n: Int): Offset {
 }
 
 /** [height] is the drawn height of the token in cell units (width = height * 32 / 36). */
-data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float)
+data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float, val lift: Float = 0f)
 
 /**
  * Lays tokens out so they never spill into neighbouring cells:
@@ -206,12 +206,15 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
         val cx = cell.first + .5f
         val cy = cell.second + .5f
         val owner = START.indexOfFirst { RING[it] == cell }
-        val onlyWaiting = owner >= 0 && items.all { it.first == owner && s.positions[owner][it.second] == HOME }
-        if (onlyWaiting) {
-            for ((p, id) in items) {
-                val dx = if (id % 2 == 0) -.22f else .22f
-                val dy = if (id / 2 == 0) -.22f else .22f
-                out += TokenDraw(p, id, Offset(cx + dx, cy + dy), 0.42f)
+        if (owner >= 0) {
+            // Home box: waiting tokens sit in their fixed slot; visitors use the free slots, extras pile in the middle.
+            fun slot(id: Int) = Offset(cx + (if (id % 2 == 0) -.22f else .22f), cy + (if (id / 2 == 0) -.22f else .22f))
+            val waiting = items.filter { it.first == owner && s.positions[owner][it.second] == HOME }
+            val visitors = items - waiting.toSet()
+            waiting.forEach { (p, id) -> out += TokenDraw(p, id, slot(id), 0.42f) }
+            val free = (0..3).filter { sl -> waiting.none { it.second == sl } }
+            visitors.forEachIndexed { k, (p, id) ->
+                out += TokenDraw(p, id, if (k < free.size) slot(free[k]) else Offset(cx, cy), 0.42f)
             }
         } else {
             val n = items.size
@@ -219,7 +222,7 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
             val rows = (n + cols - 1) / cols
             val slotW = 0.9f / cols
             val slotH = 0.9f / rows
-            val h = minOf(0.72f, slotH * 0.98f, slotW * 36f / 32f * 0.98f)
+            val h = minOf(0.66f, slotH * 0.98f, slotW * 36f / 32f * 0.98f)
             items.forEachIndexed { k, (p, id) ->
                 val col = k % cols
                 val row = k / cols
@@ -252,12 +255,12 @@ fun animatedDraw(a: MoveAnim, base: TokenDraw): TokenDraw {
     val f = (a.progress - i).coerceIn(0f, 1f)
     val c0 = stepCenter(a.player, seq[i], base.center)
     val c1 = stepCenter(a.player, seq[i + 1], base.center)
-    val center = Offset(c0.x + (c1.x - c0.x) * f, c0.y + (c1.y - c0.y) * f - sin(PI * f).toFloat() * .18f)
+    val center = Offset(c0.x + (c1.x - c0.x) * f, c0.y + (c1.y - c0.y) * f)
     val full = 0.7f
     val h = when {
         seq[i] == HOME -> base.height + (full - base.height) * f
         seq[i + 1] == FINAL -> full + (0.26f - full) * f
         else -> full
     }
-    return base.copy(center = center, height = h)
+    return base.copy(center = center, height = h, lift = sin(PI * f).toFloat() * .16f)
 }

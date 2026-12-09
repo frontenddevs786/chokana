@@ -19,6 +19,8 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.PathEffect
+import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
@@ -121,7 +123,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
 @Composable
 fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
     Canvas(
-        Modifier.fillMaxWidth().aspectRatio(1f).clip(RoundedCornerShape(14.dp)).pointerInput(state, anim == null) {
+        Modifier.fillMaxWidth().aspectRatio(1f).shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).pointerInput(state, anim == null) {
             detectTapGestures { tap ->
                 if (anim != null) return@detectTapGestures
                 val ids = movableTokens(state)
@@ -139,28 +141,37 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
         val u = size.width / 5f
         val ink = Color(0xFF37474F)
 
-        // cells: outer ring light, inner ring slightly darker, subtle chessboard tint
+        val navy = Color(0xFF1F3A5F)
+        val gold = Color(0xFFD4AF37)
+
+        // cells: outer track = warm ivory, inner track = cool blue-grey
         for (r in 0..4) for (c in 0..4) {
             val outer = c == 0 || c == 4 || r == 0 || r == 4
             val alt = (r + c) % 2 == 0
-            val tone = if (outer) { if (alt) Color(0xFFFFFFFF) else Color(0xFFF3F6F9) }
-                       else { if (alt) Color(0xFFE6ECF1) else Color(0xFFDDE5EC) }
+            val tone = if (outer) { if (alt) Color(0xFFFBF8F1) else Color(0xFFF1ECDF) }
+                       else { if (alt) Color(0xFFCFE0EC) else Color(0xFFC1D5E4) }
             drawRect(tone, Offset(c * u, r * u), Size(u, u))
         }
 
-        // home boxes with four token slots each
+        // home boxes: bevelled colour tile with four recessed token slots
         START.forEachIndexed { p, idx ->
             val (c, r) = RING[idx]
-            drawRect(PLAYER_COLORS[p], Offset(c * u, r * u), Size(u, u))
-            drawRect(Color.White.copy(alpha = .45f), Offset(c * u + 5f, r * u + 5f), Size(u - 10f, u - 10f), style = Stroke(3f))
+            val col = PLAYER_COLORS[p]
+            val o = Offset(c * u, r * u)
+            drawRect(
+                Brush.linearGradient(listOf(lerp(col, Color.White, .25f), col, lerp(col, Color.Black, .25f)), o, Offset(o.x + u, o.y + u)),
+                o, Size(u, u)
+            )
+            drawRect(Color.White.copy(alpha = .55f), Offset(o.x + 6f, o.y + 6f), Size(u - 12f, u - 12f), style = Stroke(3f))
+            val rad = .19f * u
             for (dy in listOf(-.22f, .22f)) for (dx in listOf(-.22f, .22f)) {
                 val centre = Offset((c + .5f + dx) * u, (r + .5f + dy) * u)
-                drawCircle(Color.Black.copy(alpha = .20f), .2f * u, centre)
-                drawCircle(Color.White.copy(alpha = .55f), .2f * u, centre, style = Stroke(2f))
+                drawCircle(Brush.radialGradient(listOf(Color.Black.copy(alpha = .10f), Color.Black.copy(alpha = .38f)), centre, rad), rad, centre)
+                drawCircle(Color.White.copy(alpha = .65f), rad, centre, style = Stroke(2.5f))
             }
         }
 
-        // centre: four coloured triangles
+        // centre: four coloured triangles inside a gold-trimmed square
         for (p in 0..3) {
             val q = listOf(Offset(3f, 2f), Offset(3f, 3f), Offset(2.5f, 2.5f)).map { rot(it, p) * u }
             val tri = Path().apply {
@@ -169,12 +180,22 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             drawPath(tri, PLAYER_COLORS[p])
             drawPath(tri, Color.White, style = Stroke(3f))
         }
+        drawRect(navy, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(7f))
+        drawRect(gold, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(2.5f))
 
-        // grid lines, inner ring outline and board border
-        for (r in 0..4) for (c in 0..4)
-            drawRect(Color(0xFFB0BEC5), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
-        drawRect(Color(0xFF78909C), Offset(u, u), Size(3 * u, 3 * u), style = Stroke(4f))
-        drawRect(ink, Offset(0f, 0f), size, style = Stroke(8f))
+        // cell lines: outer track thin solid, inner track dashed - clearly different styles
+        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+        for (r in 0..4) for (c in 0..4) {
+            val outer = c == 0 || c == 4 || r == 0 || r == 4
+            if (outer) drawRect(Color(0xFFC8BDA3), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
+            else if (!(c == 2 && r == 2)) drawRect(Color(0xFF6F93AE), Offset(c * u, r * u), Size(u, u), style = Stroke(2f, pathEffect = dash))
+        }
+
+        // inner square: heavy navy border with a gold inlay; board: navy frame with a gold inner line
+        drawRect(navy, Offset(u, u), Size(3 * u, 3 * u), style = Stroke(9f))
+        drawRect(gold, Offset(u, u), Size(3 * u, 3 * u), style = Stroke(2.5f))
+        drawRect(navy, Offset(0f, 0f), size, style = Stroke(18f))
+        drawRect(gold, Offset(9f, 9f), Size(size.width - 18f, size.height - 18f), style = Stroke(2.5f))
 
         // tokens (back to front), with a soft shadow; movable ones get a highlight ring
         val ids = if (anim == null) movableTokens(state) else emptySet()
@@ -186,7 +207,7 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             val h = t.height * u
             val cx = t.center.x * u
             val cy = t.center.y * u
-            drawPawn(PLAYER_COLORS[t.player], cx, cy, h)
+            drawPawn(PLAYER_COLORS[t.player], cx, cy, h, t.lift * u)
             if (t.player == state.current && t.id in ids) {
                 drawCircle(Color.White, h * .62f, Offset(cx, cy), style = Stroke(6f))
                 drawCircle(ink, h * .62f, Offset(cx, cy), style = Stroke(3f))
@@ -204,7 +225,8 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
 }
 
 /** Draws a pawn centred on (cx, cy), [h] pixels tall. Pure canvas drawing, so it is crisp at every size. */
-fun DrawScope.drawPawn(color: Color, cx: Float, cy: Float, h: Float) {
+fun DrawScope.drawPawn(color: Color, cx: Float, groundY: Float, h: Float, lift: Float = 0f) {
+    val cy = groundY - lift
     val w = h * .8f
     fun px(x: Float) = cx - w / 2 + x * w
     fun py(y: Float) = cy - h / 2 + y * h
@@ -214,7 +236,7 @@ fun DrawScope.drawPawn(color: Color, cx: Float, cy: Float, h: Float) {
     val line = (h * .028f).coerceAtLeast(1.2f)
 
     // ground shadow
-    drawOval(Color.Black.copy(alpha = .28f), Offset(px(.06f), py(.84f)), Size(w * .88f, h * .16f))
+    drawOval(Color.Black.copy(alpha = .28f), Offset(px(.06f), py(.84f) + lift), Size(w * .88f, h * .16f))
 
     // base disc
     val baseTop = Offset(px(.06f), py(.78f)); val baseSize = Size(w * .88f, h * .17f)
@@ -267,12 +289,15 @@ fun DrawScope.drawCrown(cx: Float, cy: Float, w: Float, place: Int) {
         drawCircle(Color(0xFFFFF59D), w * .07f, Offset(px(x), py(y)))
         drawCircle(Color(0xFF8D5B00), w * .07f, Offset(px(x), py(y)), style = Stroke(w * .02f))
     }
+    val bc = Offset(cx, py(.64f)); val br = w * .17f
+    drawCircle(Color(0xFF5D3A00), br, bc)
+    drawCircle(Color(0xFFFFF59D), br, bc, style = Stroke(w * .02f))
     drawIntoCanvas { cv ->
         val paint = Paint().apply {
-            isAntiAlias = true; color = 0xFF5D3A00.toInt(); textSize = h * .52f
+            isAntiAlias = true; color = android.graphics.Color.WHITE; textSize = br * 1.45f
             textAlign = Paint.Align.CENTER; isFakeBoldText = true
         }
-        cv.nativeCanvas.drawText(place.toString(), cx, py(.72f), paint)
+        cv.nativeCanvas.drawText(place.toString(), bc.x, bc.y + br * .5f, paint)
     }
 }
 
