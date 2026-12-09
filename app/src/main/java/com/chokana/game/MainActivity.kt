@@ -19,7 +19,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.PathEffect
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
@@ -144,12 +143,9 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
         val navy = Color(0xFF1F3A5F)
         val gold = Color(0xFFD4AF37)
 
-        // cells: outer track = warm ivory, inner track = cool blue-grey
+        // cells: every cell, outer and inner, uses the same ivory tones
         for (r in 0..4) for (c in 0..4) {
-            val outer = c == 0 || c == 4 || r == 0 || r == 4
-            val alt = (r + c) % 2 == 0
-            val tone = if (outer) { if (alt) Color(0xFFFBF8F1) else Color(0xFFF1ECDF) }
-                       else { if (alt) Color(0xFFCFE0EC) else Color(0xFFC1D5E4) }
+            val tone = if ((r + c) % 2 == 0) Color(0xFFFBF8F1) else Color(0xFFF1ECDF)
             drawRect(tone, Offset(c * u, r * u), Size(u, u))
         }
 
@@ -183,17 +179,13 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
         drawRect(navy, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(7f))
         drawRect(gold, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(2.5f))
 
-        // cell lines: outer track thin solid, inner track dashed - clearly different styles
-        val dash = PathEffect.dashPathEffect(floatArrayOf(10f, 8f))
+        // cell lines: identical thin solid lines on every cell
         for (r in 0..4) for (c in 0..4) {
-            val outer = c == 0 || c == 4 || r == 0 || r == 4
-            if (outer) drawRect(Color(0xFFC8BDA3), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
-            else if (!(c == 2 && r == 2)) drawRect(Color(0xFF6F93AE), Offset(c * u, r * u), Size(u, u), style = Stroke(2f, pathEffect = dash))
+            if (c == 2 && r == 2) continue
+            drawRect(Color(0xFFC8BDA3), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
         }
 
-        // inner square: heavy navy border with a gold inlay; board: navy frame with a gold inner line
-        drawRect(navy, Offset(u, u), Size(3 * u, 3 * u), style = Stroke(9f))
-        drawRect(gold, Offset(u, u), Size(3 * u, 3 * u), style = Stroke(2.5f))
+        // board frame only; the inner square has no special border
         drawRect(navy, Offset(0f, 0f), size, style = Stroke(18f))
         drawRect(gold, Offset(9f, 9f), Size(size.width - 18f, size.height - 18f), style = Stroke(2.5f))
 
