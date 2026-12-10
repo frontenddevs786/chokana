@@ -66,7 +66,10 @@ data class GameState(
     val teams: Boolean = false,                     // companion mode: Yellow+Green vs Blue+Red
     val choice: List<Pair<Int, Int>> = emptyList(), // (player, token) candidates the mover must pick one of to capture
     val held: Int = 0,                              // captures already made in the move waiting for [choice]
-    val size: Int = 5                               // board is size x size (5 or 7)
+    val size: Int = 5,                              // board is size x size (5 or 7)
+    val captureFirst: Boolean = false,              // option: a player must capture a token before entering the inner path
+    val hasCaptured: List<Boolean> = List(4) { false },  // per colour: has captured at least one opponent token
+    val returning: List<Boolean> = List(4) { false }     // per colour: stuck at the entry cell without a capture, tokens going back home
 ) {
     val spec: BoardSpec get() = specOf(size)
     /** Whose tokens move now: normally the current player; a finished companion rolls for their partner. */
@@ -74,22 +77,27 @@ data class GameState(
 }
 
 /** Single mode: 2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all. Companion mode is always 4 players. */
-fun newGame(count: Int, teams: Boolean, size: Int = 5): GameState {
+fun newGame(count: Int, teams: Boolean, size: Int = 5, captureFirst: Boolean = false): GameState {
     val pl = if (teams) listOf(0, 1, 2, 3) else when (count) { 2 -> listOf(1, 3); 3 -> listOf(0, 1, 3); else -> listOf(0, 1, 2, 3) }
-    return GameState(players = pl, teams = teams, size = size)
+    return GameState(players = pl, teams = teams, size = size, captureFirst = captureFirst)
 }
+
+/** True while [p] may not enter the inner path yet (option "capture a token first"). */
+fun innerLocked(s: GameState, p: Int) = s.captureFirst && !s.hasCaptured[p]
 
 /** Companions: Yellow(0)+Green(2) and Blue(1)+Red(3). */
 fun teamOf(p: Int) = p % 2
 
 // ---------- Rules ----------
-fun legalMoves(pos: List<Int>, dice: Int, sp: BoardSpec): List<Move> {
+fun legalMoves(pos: List<Int>, dice: Int, sp: BoardSpec, locked: Boolean = false): List<Move> {
     val moves = mutableListOf<Move>()
     // only a 1 brings a token out - whichever home token the player taps is the one that moves
     if (dice == 1) pos.forEachIndexed { i, p -> if (p == HOME) moves += Move(i, 1) }
     pos.forEachIndexed { i, p ->
         // Tokens move freely; the only stop is before the centre (exact roll to land on C3).
-        if (p != HOME && p < sp.final && p + dice <= sp.final) moves += Move(i, p + dice)
+        // locked: a token may travel the outer track up to its entry cell (E2 / G2) but cannot step into the inner path
+        val limit = if (locked) sp.outerEnd else sp.final
+        if (p != HOME && p < sp.final && p + dice <= limit) moves += Move(i, p + dice)
     }
     return moves
 }
@@ -188,8 +196,10 @@ object Engine {
 
         // every captured token earns the mover a bonus move of 4
         val pending = s.pending.toMutableList().also { it.remove(v); repeat(captured) { _ -> it.add(4) } }
-        val ns = s.copy(positions = newPos, pending = pending, ranking = ranking, dice = null, legal = emptyList())
-        val note = if (captured > 0) "Captured! Bonus 4 earned. " else ""
+        val unlocked = innerLocked(s, p) && captured > 0
+        val hc = if (captured > 0) s.hasCaptured.mapIndexed { q, b -> b || q == p } else s.hasCaptured
+        val ns = s.copy(positions = newPos, pending = pending, ranking = ranking, dice = null, legal = emptyList(), hasCaptured = hc)
+        val note = if (captured > 0) "Captured! Bonus 4 earned. " + (if (unlocked) "Inner path unlocked. " else "") else ""
         if (p in ranking) return pass(ns).let { it.copy(message = note + it.message) }
         val o = options(ns)
         return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$note${NAMES[p]}: tap a token to move ${o.first}")
@@ -199,7 +209,7 @@ object Engine {
     /** First stored value (oldest first) that has a legal move. */
     private fun options(s: GameState): Pair<Int, List<Move>>? {
         for (v in s.pending.distinct()) {
-            val m = legalMoves(s.positions[s.actor], v, s.spec)
+            val m = legalMoves(s.positions[s.actor], v, s.spec, innerLocked(s, s.actor))
             if (m.isNotEmpty()) return v to m
         }
         return null
@@ -222,21 +232,35 @@ object Engine {
      * of the centre into their home, and once all four are home they roll the dice for their partner.
      */
     private fun pass(s: GameState): GameState {
+        val sp = s.spec
         var pos = s.positions
+        var ret = s.returning
         var n = s.current
         var notes = ""
         for (guard in 0 until 40) {
             n = nextPlayer(s, n)
-            val i = if (s.teams && n in s.ranking) pos[n].indexOf(s.spec.final) else -1
-            if (i < 0) break
             val who = n
+            var i = if (s.teams && n in s.ranking) pos[n].indexOf(sp.final) else -1
+            var capturelessReturn = false
+            // "Capture token first": a player whose four tokens all got stuck at the entry cell without a capture loses
+            // one token back to home every turn (turn skipped) until all four are home, then starts over.
+            if (i < 0 && innerLocked(s, n) && n !in s.ranking && (ret[n] || pos[n].all { it == sp.outerEnd })) {
+                i = pos[n].indexOf(sp.outerEnd)
+                if (i < 0) ret = ret.mapIndexed { q, b -> if (q == who) false else b }
+                else capturelessReturn = true
+            }
+            if (i < 0) break
             pos = pos.mapIndexed { q, l -> if (q == who) l.toMutableList().also { it[i] = HOME } else l }
-            notes += "${NAMES[n]}'s token comes back home. "
+            if (capturelessReturn) {
+                val left = pos[n].any { it == sp.outerEnd }
+                ret = ret.mapIndexed { q, b -> if (q == who) left else b }
+                notes += "${NAMES[n]} captured nothing - a token goes back home. "
+            } else notes += "${NAMES[n]}'s token comes back home. "
         }
         val helping = s.teams && n in s.ranking
         val turn = if (helping) "${NAMES[n]} rolls for ${NAMES[(n + 2) % 4]} - roll the dice" else "${NAMES[n]}'s turn - roll the dice"
         return s.copy(
-            positions = pos, current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
+            positions = pos, returning = ret, current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
             extra = 0, lastRoll = null, choice = emptyList(), held = 0, message = notes + turn
         )
     }

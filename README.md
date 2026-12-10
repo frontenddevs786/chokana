@@ -21,6 +21,9 @@ Cells are named like Excel (A–E columns, 1–5 rows): yellow home E3, blue C1,
 - **5x5 grid**: as described above (outer round, one inner loop, centre).
 - **7x7 grid** (columns A-G, rows 1-7; yellow home G4, blue D1, green A4, red D7, centre D4). Everything else is the same; only the inner path differs. Yellow: HOME -> G3 -> full outer round -> G4 -> G3 -> G2 -> ring 2: F2 E2 D2 C2 B2 B3 B4 B5 B6 C6 D6 E6 F6 F5 F4 F3 (full loop) -> ring 3: E3 D3 C3 C4 C5 D5 E5 E4 (full loop) -> D4 (centre, exact roll). Other colours use the same path rotated to their side.
 
+## Capture token first (optional, game-mode screen)
+When switched on, a player cannot enter the inner path (5x5: E2 -> D2, 7x7: G2 -> F2; same for every colour, rotated) until one of their tokens has captured an opponent's token. Tokens can still travel the outer track up to the entry cell. After the first capture all of that player's tokens may go inside. If all four of a player's tokens end up stuck on the entry cell without any capture, one of them goes back home on each of that player's turns (the turn is skipped); once all four are home the player starts again. Off by default.
+
 ## Modes
 - **Single mode**: every player plays for themselves (2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all).
 - **Companion mode**: Yellow & Green vs Blue & Red. Partners never capture each other; a team wins when both partners finish.

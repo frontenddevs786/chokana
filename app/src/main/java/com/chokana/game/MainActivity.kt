@@ -77,7 +77,7 @@ val NAVY_DARK = Color(0xFF0B132B)
 val GOLD = Color(0xFFFFC107)
 val BG_BRUSH = Brush.verticalGradient(listOf(Color(0xFF1F3A5F), NAVY, NAVY_DARK))
 
-data class Setup(val teams: Boolean = false, val count: Int = 4, val size: Int = 5)
+data class Setup(val teams: Boolean = false, val count: Int = 4, val size: Int = 5, val captureFirst: Boolean = false)
 
 @Composable
 fun App() {
@@ -97,9 +97,9 @@ fun App() {
         screen == "splash" -> SplashScreen { screen = "home" }
         screen == "home" -> HomeScreen { screen = "setup" }
         screen == "setup" -> SetupScreen(setup, onChange = { setup = it }, onBack = { screen = "home" }) {
-            Sounds.start(); state = newGame(setup.count, setup.teams, setup.size); screen = "game"
+            Sounds.start(); state = newGame(setup.count, setup.teams, setup.size, setup.captureFirst); screen = "game"
         }
-        state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams, setup.size) }, onHome = { screen = "home" })
+        state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams, setup.size, setup.captureFirst) }, onHome = { screen = "home" })
         else -> GameScreen(state) { state = it }
     }
 }
@@ -300,6 +300,31 @@ fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onP
             Spacer(Modifier.height(12.dp))
             ModeCard("7x7 grid", "Bigger board. Loop the outer track, then two inner loops, then the centre.", setup.size == 7, { onChange(setup.copy(size = 7)) })
             Spacer(Modifier.height(24.dp))
+            Text("Game rules", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            Surface(
+                shape = RoundedCornerShape(20.dp),
+                color = if (setup.captureFirst) Color.White.copy(alpha = .14f) else Color.White.copy(alpha = .06f),
+                border = BorderStroke(if (setup.captureFirst) 2.5.dp else 1.dp, if (setup.captureFirst) GOLD else Color.White.copy(alpha = .25f)),
+                modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(20.dp)).clickable { onChange(setup.copy(captureFirst = !setup.captureFirst)) }
+            ) {
+                Row(Modifier.padding(18.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("Capture token first", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+                        Spacer(Modifier.height(6.dp))
+                        Text(
+                            "A player can't enter the inner path until one of their tokens has captured an opponent's token. After that, all their tokens can go inside.",
+                            color = Color.White.copy(alpha = .7f), fontSize = 14.sp
+                        )
+                    }
+                    Spacer(Modifier.width(12.dp))
+                    Switch(
+                        checked = setup.captureFirst, onCheckedChange = { onChange(setup.copy(captureFirst = it)) },
+                        colors = SwitchDefaults.colors(checkedThumbColor = NAVY_DARK, checkedTrackColor = GOLD)
+                    )
+                }
+            }
+            Spacer(Modifier.height(24.dp))
             Text("Red always starts.", color = Color.White.copy(alpha = .6f), fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(10.dp))
             Button(
@@ -377,6 +402,10 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             ) { Text((state.dice ?: state.lastRoll)?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
             Spacer(Modifier.width(16.dp))
             Button(onClick = { Sounds.roll(); update(Engine.roll(state)) }, enabled = state.canRoll && anim == null) { Text("Roll dice") }
+        }
+        if (innerLocked(state, state.actor)) {
+            Spacer(Modifier.height(8.dp))
+            Text("🔒 ${NAMES[state.actor]} must capture an opponent's token to enter the inner path", fontSize = 13.sp, color = Color(0xFFB71C1C), textAlign = TextAlign.Center)
         }
         if (state.pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
