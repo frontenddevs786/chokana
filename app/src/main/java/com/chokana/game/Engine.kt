@@ -4,19 +4,48 @@ import androidx.compose.ui.geometry.Offset
 import kotlin.math.PI
 import kotlin.math.sin
 
-// Cells use Excel names (A-E columns, 1-5 rows). Yellow home = E3, Blue = C1, Green = A3, Red = C5, centre = C3.
-// Yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16, own home box) -> E2(17)
+// Cells use Excel names (A.. columns, 1.. rows). The board is either 5x5 or 7x7.
+// 5x5 yellow path: HOME -> E2(1) ... full outer round ... E4(15) -> E3(16, own home box) -> E2(17)
 //   -> inner ring D2(18) C2 B2 B3 B4 C4 D4 D3(25) -> C3(26 = centre)
+// 7x7 yellow path: HOME -> G3(1) ... full outer round ... G5(23) -> G4(24, own home box) -> G3(25) -> G2(26)
+//   -> ring 2: F2 E2 D2 C2 B2 B3 B4 B5 B6 C6 D6 E6 F6 F5 F4 F3 (full loop, 16 cells)
+//   -> ring 3: E3 D3 C3 C4 C5 D5 E5 E4 (full loop, 8 cells) -> D4 (centre)
 // Blue, Green and Red follow the same path rotated to their own side.
 const val HOME = -1          // token still in its home box
-const val OUTER_END = 17     // last outer cell on the path (the cell next to home)
-const val FINAL = 26         // centre cell: the only place that needs an exact roll
-const val TRACK = 16         // outer ring cells
 val DICE_VALUES = listOf(1, 2, 3, 4, 8)
 val NAMES = listOf("Yellow", "Blue", "Green", "Red")          // turn order: right, top, left, bottom (anti-clockwise)
-val START = intArrayOf(0, 4, 8, 12)                            // outer-ring index of each colour's home box
 
-fun globalIndex(player: Int, rel: Int) = (START[player] + rel) % TRACK
+/** Cells of the square loop from (lo,lo) to (hi,hi), anti-clockwise, starting at its top-right corner. */
+private fun squareLoop(lo: Int, hi: Int): List<Pair<Int, Int>> =
+    (hi downTo lo).map { it to lo } + (lo + 1..hi).map { lo to it } +
+        (lo + 1..hi).map { it to hi } + (hi - 1 downTo lo + 1).map { hi to it }
+
+/** Everything that depends on the board size: the outer ring, the inner loops, the path length and the safe cells. */
+class BoardSpec(val n: Int) {
+    val mid = n / 2                                   // centre row/column index
+    /** Outer ring, anti-clockwise; index 0 = Yellow's home box (right-middle). */
+    val ring: List<Pair<Int, Int>> =
+        (mid downTo 0).map { (n - 1) to it } + (n - 2 downTo 0).map { it to 0 } +
+            (1 until n).map { 0 to it } + (1 until n).map { it to (n - 1) } + (n - 2 downTo mid + 1).map { (n - 1) to it }
+    val track = ring.size                             // outer ring cells
+    val start = IntArray(4) { it * track / 4 }        // outer-ring index of each colour's home box
+    /** Yellow's inner path: every inner loop in turn (outside in), each starting at its top-right corner. */
+    val inner: List<Pair<Int, Int>> = buildList {
+        var k = 1
+        while (n - 2 * k >= 3) { addAll(squareLoop(k, n - 1 - k)); k++ }
+    }
+    /** Last outer cell on the path: the cell right next to the corner of the first inner loop (E2 on 5x5, G2 on 7x7). */
+    val outerEnd = track + mid - 1
+    /** Centre cell: the only place that needs an exact roll. */
+    val final = outerEnd + inner.size + 1
+    val safe: Set<Pair<Int, Int>> = start.map { ring[it] }.toSet()   // the four home boxes
+
+    fun globalIndex(player: Int, rel: Int) = (start[player] + rel) % track
+}
+
+val SPEC5 = BoardSpec(5)
+val SPEC7 = BoardSpec(7)
+fun specOf(size: Int) = if (size == 7) SPEC7 else SPEC5
 
 // ---------- State ----------
 data class Move(val token: Int, val to: Int)
@@ -36,47 +65,47 @@ data class GameState(
     val players: List<Int> = listOf(0, 1, 2, 3),   // colours in this game (indices into NAMES)
     val teams: Boolean = false,                     // companion mode: Yellow+Green vs Blue+Red
     val choice: List<Pair<Int, Int>> = emptyList(), // (player, token) candidates the mover must pick one of to capture
-    val held: Int = 0                               // captures already made in the move waiting for [choice]
+    val held: Int = 0,                              // captures already made in the move waiting for [choice]
+    val size: Int = 5                               // board is size x size (5 or 7)
 ) {
+    val spec: BoardSpec get() = specOf(size)
     /** Whose tokens move now: normally the current player; a finished companion rolls for their partner. */
     val actor: Int get() = if (teams && current in ranking) (current + 2) % 4 else current
 }
 
 /** Single mode: 2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all. Companion mode is always 4 players. */
-fun newGame(count: Int, teams: Boolean): GameState {
+fun newGame(count: Int, teams: Boolean, size: Int = 5): GameState {
     val pl = if (teams) listOf(0, 1, 2, 3) else when (count) { 2 -> listOf(1, 3); 3 -> listOf(0, 1, 3); else -> listOf(0, 1, 2, 3) }
-    return GameState(players = pl, teams = teams)
+    return GameState(players = pl, teams = teams, size = size)
 }
 
 /** Companions: Yellow(0)+Green(2) and Blue(1)+Red(3). */
 fun teamOf(p: Int) = p % 2
 
 // ---------- Rules ----------
-fun legalMoves(pos: List<Int>, dice: Int): List<Move> {
+fun legalMoves(pos: List<Int>, dice: Int, sp: BoardSpec): List<Move> {
     val moves = mutableListOf<Move>()
     // only a 1 brings a token out - whichever home token the player taps is the one that moves
     if (dice == 1) pos.forEachIndexed { i, p -> if (p == HOME) moves += Move(i, 1) }
     pos.forEachIndexed { i, p ->
         // Tokens move freely; the only stop is before the centre (exact roll to land on C3).
-        if (p != HOME && p < FINAL && p + dice <= FINAL) moves += Move(i, p + dice)
+        if (p != HOME && p < sp.final && p + dice <= sp.final) moves += Move(i, p + dice)
     }
     return moves
 }
 
 /** Board cell (col,row) of a token position on the outer ring or inner ring, null for home/centre. */
-fun cellOf(p: Int, pos: Int): Pair<Int, Int>? = when {
-    pos in 1..OUTER_END -> RING[globalIndex(p, pos)]
-    pos in 18 until FINAL -> INNER[pos - 18].let { rotCell(it, p) }
+fun cellOf(p: Int, pos: Int, sp: BoardSpec): Pair<Int, Int>? = when {
+    pos in 1..sp.outerEnd -> sp.ring[sp.globalIndex(p, pos)]
+    pos in sp.outerEnd + 1 until sp.final -> rotCell(sp.inner[pos - sp.outerEnd - 1], p, sp.n)
     else -> null
 }
 
-fun rotCell(c: Pair<Int, Int>, n: Int): Pair<Int, Int> {
+fun rotCell(c: Pair<Int, Int>, turns: Int, n: Int): Pair<Int, Int> {
     var x = c.first; var y = c.second
-    repeat(n) { val nx = y; val ny = 4 - x; x = nx; y = ny }
+    repeat(turns) { val nx = y; val ny = n - 1 - x; x = nx; y = ny }
     return x to y
 }
-
-val SAFE_CELLS: Set<Pair<Int, Int>> by lazy { START.map { RING[it] }.toSet() }   // the four home boxes
 
 object Engine {
     fun roll(s: GameState, value: Int = DICE_VALUES.random()): GameState {
@@ -97,6 +126,7 @@ object Engine {
         val v = s.dice ?: return s
         if (m !in s.legal) return s
         val p = s.actor
+        val sp = s.spec
         val pos = s.positions.map { it.toMutableList() }
         pos[p][m.token] = m.to
 
@@ -106,12 +136,12 @@ object Engine {
         //  - three or more: only one is captured (the mover picks which when two colours share the cell).
         var captured = 0
         var choice: List<Pair<Int, Int>> = emptyList()
-        val cell = cellOf(p, m.to)
-        if (cell != null && cell !in SAFE_CELLS) {
+        val cell = cellOf(p, m.to, sp)
+        if (cell != null && cell !in sp.safe) {
             val groups = LinkedHashMap<Int, MutableList<Pair<Int, Int>>>()
             for (q in 0..3) if (q != p && !(s.teams && teamOf(q) == teamOf(p))) for (i in 0..3) {
                 val qp = pos[q][i]
-                if (qp != HOME && cellOf(q, qp) == cell) groups.getOrPut(if (s.teams) teamOf(q) else q) { mutableListOf() }.add(q to i)
+                if (qp != HOME && cellOf(q, qp, sp) == cell) groups.getOrPut(if (s.teams) teamOf(q) else q) { mutableListOf() }.add(q to i)
             }
             for (g in groups.values) {
                 val colours = g.map { it.first }.distinct().size
@@ -143,7 +173,7 @@ object Engine {
     private fun settle(s: GameState, pos: List<MutableList<Int>>, v: Int, captured: Int): GameState {
         val p = s.actor
         var ranking = s.ranking
-        if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
+        if (pos[p].all { it == s.spec.final } && p !in ranking) ranking = ranking + p
         val newPos = pos.map { it.toList() }
 
         // single mode: everyone but the last player finishes; companion mode: a team wins when both partners finish
@@ -169,7 +199,7 @@ object Engine {
     /** First stored value (oldest first) that has a legal move. */
     private fun options(s: GameState): Pair<Int, List<Move>>? {
         for (v in s.pending.distinct()) {
-            val m = legalMoves(s.positions[s.actor], v)
+            val m = legalMoves(s.positions[s.actor], v, s.spec)
             if (m.isNotEmpty()) return v to m
         }
         return null
@@ -197,7 +227,7 @@ object Engine {
         var notes = ""
         for (guard in 0 until 40) {
             n = nextPlayer(s, n)
-            val i = if (s.teams && n in s.ranking) pos[n].indexOf(FINAL) else -1
+            val i = if (s.teams && n in s.ranking) pos[n].indexOf(s.spec.final) else -1
             if (i < 0) break
             val who = n
             pos = pos.mapIndexed { q, l -> if (q == who) l.toMutableList().also { it[i] = HOME } else l }
@@ -219,25 +249,21 @@ fun movableTokens(s: GameState): Set<Int> = if (s.dice == null) emptySet() else 
 /** The legal move triggered by tapping token [id] (a home token leaves home itself). */
 fun moveFor(s: GameState, id: Int): Move? = s.legal.firstOrNull { it.token == id }
 
-// ---------- Board geometry (5x5 grid, cell units) ----------
+// ---------- Board geometry (n x n grid, cell units) ----------
 // Yellow home = right-middle, Blue = top-middle, Green = left-middle, Red = bottom-middle.
-val RING: List<Pair<Int, Int>> = listOf(          // anti-clockwise; index 0 = Yellow home box
-    4 to 2, 4 to 1, 4 to 0, 3 to 0, 2 to 0, 1 to 0, 0 to 0, 0 to 1,
-    0 to 2, 0 to 3, 0 to 4, 1 to 4, 2 to 4, 3 to 4, 4 to 4, 4 to 3
-)
-val INNER: List<Pair<Int, Int>> = listOf(         // Yellow: D2 C2 B2 B3 B4 C4 D4 D3 (rotated for the other colours)
-    3 to 1, 2 to 1, 1 to 1, 1 to 2, 1 to 3, 2 to 3, 3 to 3, 3 to 2
-)
 
 /** Rotate a point 90 degrees anti-clockwise on screen (Yellow -> Blue -> Green -> Red) around the board centre. */
-fun rot(o: Offset, n: Int): Offset {
+fun rot(o: Offset, turns: Int, n: Int): Offset {
     var x = o.x; var y = o.y
-    repeat(n) { val nx = y; val ny = 5f - x; x = nx; y = ny }
+    repeat(turns) { val nx = y; val ny = n.toFloat() - x; x = nx; y = ny }
     return Offset(x, y)
 }
 
 /** [height] is the drawn height of the token in cell units (width = height * 32 / 36). */
 data class TokenDraw(val player: Int, val id: Int, val center: Offset, val height: Float, val lift: Float = 0f, val golden: Boolean = false)
+
+/** Where finished tokens rest: inside the player's triangle of the centre cell. */
+fun finishSpot(sp: BoardSpec, p: Int, offsetY: Float = 0f) = rot(Offset(sp.mid + .8f, sp.mid + .5f + offsetY), p, sp.n)
 
 /**
  * Lays tokens out so they never spill into neighbouring cells:
@@ -246,25 +272,25 @@ data class TokenDraw(val player: Int, val id: Int, val center: Offset, val heigh
  *  - finished tokens sit in their colour's triangle in the centre.
  */
 fun layoutTokens(s: GameState): List<TokenDraw> {
+    val sp = s.spec
     val out = mutableListOf<TokenDraw>()
     val byCell = LinkedHashMap<Pair<Int, Int>, MutableList<Pair<Int, Int>>>()   // cell -> (player, id)
     for (p in s.players) {
-        val finished = (0..3).filter { s.positions[p][it] == FINAL }
+        val finished = (0..3).filter { s.positions[p][it] == sp.final }
         finished.forEachIndexed { k, id ->
-            val c = rot(Offset(2.8f, 2.5f + (k - (finished.size - 1) / 2f) * .12f), p)
-            out += TokenDraw(p, id, c, 0.26f)
+            out += TokenDraw(p, id, finishSpot(sp, p, (k - (finished.size - 1) / 2f) * .12f), 0.26f)
         }
         for (id in 0..3) {
             val pos = s.positions[p][id]
-            if (pos == FINAL) continue
-            val cell = if (pos == HOME) RING[START[p]] else (cellOf(p, pos) ?: continue)
+            if (pos == sp.final) continue
+            val cell = if (pos == HOME) sp.ring[sp.start[p]] else (cellOf(p, pos, sp) ?: continue)
             byCell.getOrPut(cell) { mutableListOf() }.add(p to id)
         }
     }
     for ((cell, items) in byCell) {
         val cx = cell.first + .5f
         val cy = cell.second + .5f
-        val owner = START.indexOfFirst { RING[it] == cell }
+        val owner = sp.start.indexOfFirst { sp.ring[it] == cell }
         if (owner >= 0) {
             // Home box: waiting tokens sit in their fixed slot; visitors use the free slots, extras pile in the middle.
             fun slot(id: Int) = Offset(cx + (if (id % 2 == 0) -.22f else .22f), cy + (if (id / 2 == 0) -.22f else .22f))
@@ -292,11 +318,11 @@ fun layoutTokens(s: GameState): List<TokenDraw> {
             }
         }
     }
-    return out.map { it.copy(golden = readyToGoInside(s.positions[it.player][it.id])) }
+    return out.map { it.copy(golden = readyToGoInside(s.positions[it.player][it.id], sp)) }
 }
 
 /** True once a token has finished its outer lap (back at its own home box or beyond) and is heading inside. */
-fun readyToGoInside(pos: Int) = pos >= OUTER_END - 1 && pos < FINAL
+fun readyToGoInside(pos: Int, sp: BoardSpec) = pos >= sp.track && pos < sp.final
 
 // ---------- Step-by-step move animation ----------
 /** A token hopping from [from] to [to]; [progress] runs 0..hops (one unit per cell). */
@@ -304,25 +330,25 @@ data class MoveAnim(val player: Int, val token: Int, val from: Int, val to: Int,
 
 fun animHops(from: Int, to: Int) = if (from == HOME) 1 else to - from
 
-private fun stepCenter(p: Int, q: Int, homeSlot: Offset): Offset = when {
+private fun stepCenter(sp: BoardSpec, p: Int, q: Int, homeSlot: Offset): Offset = when {
     q == HOME -> homeSlot
-    q == FINAL -> rot(Offset(2.8f, 2.5f), p)
-    else -> cellOf(p, q)!!.let { Offset(it.first + .5f, it.second + .5f) }
+    q == sp.final -> finishSpot(sp, p)
+    else -> cellOf(p, q, sp)!!.let { Offset(it.first + .5f, it.second + .5f) }
 }
 
 /** Where the hopping token is drawn right now: cell by cell, with a small jump between cells. */
-fun animatedDraw(a: MoveAnim, base: TokenDraw): TokenDraw {
+fun animatedDraw(sp: BoardSpec, a: MoveAnim, base: TokenDraw): TokenDraw {
     val seq = if (a.from == HOME) listOf(HOME, 1) else (a.from..a.to).toList()
     val i = a.progress.toInt().coerceIn(0, seq.size - 2)
     val f = (a.progress - i).coerceIn(0f, 1f)
-    val c0 = stepCenter(a.player, seq[i], base.center)
-    val c1 = stepCenter(a.player, seq[i + 1], base.center)
+    val c0 = stepCenter(sp, a.player, seq[i], base.center)
+    val c1 = stepCenter(sp, a.player, seq[i + 1], base.center)
     val center = Offset(c0.x + (c1.x - c0.x) * f, c0.y + (c1.y - c0.y) * f)
     val full = 0.7f
     val h = when {
         seq[i] == HOME -> base.height + (full - base.height) * f
-        seq[i + 1] == FINAL -> full + (0.26f - full) * f
+        seq[i + 1] == sp.final -> full + (0.26f - full) * f
         else -> full
     }
-    return base.copy(golden = readyToGoInside(seq[i]) || (f >= .5f && readyToGoInside(seq[i + 1])), center = center, height = h, lift = sin(PI * f).toFloat() * .16f)
+    return base.copy(golden = readyToGoInside(seq[i], sp) || (f >= .5f && readyToGoInside(seq[i + 1], sp)), center = center, height = h, lift = sin(PI * f).toFloat() * .16f)
 }

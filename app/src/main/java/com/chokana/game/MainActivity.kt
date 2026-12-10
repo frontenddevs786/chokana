@@ -75,7 +75,7 @@ val NAVY_DARK = Color(0xFF0B132B)
 val GOLD = Color(0xFFFFC107)
 val BG_BRUSH = Brush.verticalGradient(listOf(Color(0xFF1F3A5F), NAVY, NAVY_DARK))
 
-data class Setup(val teams: Boolean = false, val count: Int = 4)
+data class Setup(val teams: Boolean = false, val count: Int = 4, val size: Int = 5)
 
 @Composable
 fun App() {
@@ -97,9 +97,9 @@ fun App() {
         screen == "splash" -> SplashScreen { screen = "home" }
         screen == "home" -> HomeScreen { screen = "setup" }
         screen == "setup" -> SetupScreen(setup, onChange = { setup = it }, onBack = { screen = "home" }) {
-            Sounds.start(); state = newGame(setup.count, setup.teams); screen = "game"
+            Sounds.start(); state = newGame(setup.count, setup.teams, setup.size); screen = "game"
         }
-        state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams) }, onHome = { screen = "home" })
+        state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams, setup.size) }, onHome = { screen = "home" })
         else -> GameScreen(state) { state = it }
     }
 }
@@ -239,6 +239,12 @@ fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onP
                 }
             }
             Spacer(Modifier.height(24.dp))
+            Text("Board size", color = Color.White, fontSize = 20.sp, fontWeight = FontWeight.Bold)
+            Spacer(Modifier.height(10.dp))
+            ModeCard("5x5 grid", "Classic board. One inner loop, then the centre.", setup.size == 5, { onChange(setup.copy(size = 5)) })
+            Spacer(Modifier.height(12.dp))
+            ModeCard("7x7 grid", "Bigger board. Loop the outer track, then two inner loops, then the centre.", setup.size == 7, { onChange(setup.copy(size = 7)) })
+            Spacer(Modifier.height(24.dp))
             Text("Red always starts.", color = Color.White.copy(alpha = .6f), fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(10.dp))
             Button(
@@ -301,7 +307,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                 val captured = (0..3).any { q -> q != p && (0..3).any { i -> state.positions[q][i] != HOME && ns.positions[q][i] == HOME } }
                 when {
                     captured -> Sounds.capture()
-                    mv.to == FINAL -> Sounds.centre()
+                    mv.to == state.spec.final -> Sounds.centre()
                     else -> Sounds.hop()
                 }
                 anim = null
@@ -326,12 +332,14 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
 
 @Composable
 fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMove: (Move) -> Unit) {
+    val sp = state.spec
+    val n = sp.n
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).pointerInput(state, anim == null) {
             detectTapGestures { tap ->
                 if (anim != null) return@detectTapGestures
                 if (state.choice.isNotEmpty()) {          // pick which opponent token of a stack to capture
-                    val uu = size.width / 5f
+                    val uu = size.width / n.toFloat()
                     val gg = Offset(tap.x / uu, tap.y / uu)
                     val pick = layoutTokens(state).filter { (it.player to it.id) in state.choice }
                         .minByOrNull { (it.center - gg).getDistance() } ?: return@detectTapGestures
@@ -340,7 +348,7 @@ fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMov
                 }
                 val ids = movableTokens(state)
                 if (ids.isEmpty()) return@detectTapGestures
-                val u = size.width / 5f
+                val u = size.width / n.toFloat()
                 val g = Offset(tap.x / u, tap.y / u)
                 val best = layoutTokens(state)
                     .filter { it.player == state.actor && it.id in ids }
@@ -350,21 +358,21 @@ fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMov
             }
         }
     ) {
-        val u = size.width / 5f
+        val u = size.width / n.toFloat()
         val ink = Color(0xFF37474F)
 
         val navy = Color(0xFF1F3A5F)
         val gold = Color(0xFFD4AF37)
 
         // cells: every cell, outer and inner, uses the same ivory tones
-        for (r in 0..4) for (c in 0..4) {
+        for (r in 0 until n) for (c in 0 until n) {
             val tone = if ((r + c) % 2 == 0) Color(0xFFFBF8F1) else Color(0xFFF1ECDF)
             drawRect(tone, Offset(c * u, r * u), Size(u, u))
         }
 
         // home boxes: bevelled colour tile with four recessed token slots
-        START.forEachIndexed { p, idx ->
-            val (c, r) = RING[idx]
+        sp.start.forEachIndexed { p, idx ->
+            val (c, r) = sp.ring[idx]
             val active = p in state.players
             val col = if (active) PLAYER_COLORS[p] else lerp(PLAYER_COLORS[p], Color(0xFFE6E2D6), .8f)
             val o = Offset(c * u, r * u)
@@ -383,19 +391,20 @@ fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMov
 
         // centre: four coloured triangles inside a gold-trimmed square
         for (p in 0..3) {
-            val q = listOf(Offset(3f, 2f), Offset(3f, 3f), Offset(2.5f, 2.5f)).map { rot(it, p) * u }
+            val m = sp.mid.toFloat()
+            val q = listOf(Offset(m + 1f, m), Offset(m + 1f, m + 1f), Offset(m + .5f, m + .5f)).map { rot(it, p, n) * u }
             val tri = Path().apply {
                 moveTo(q[0].x, q[0].y); lineTo(q[1].x, q[1].y); lineTo(q[2].x, q[2].y); close()
             }
             drawPath(tri, if (p in state.players) PLAYER_COLORS[p] else lerp(PLAYER_COLORS[p], Color(0xFFE6E2D6), .8f))
             drawPath(tri, Color.White, style = Stroke(3f))
         }
-        drawRect(navy, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(7f))
-        drawRect(gold, Offset(2 * u, 2 * u), Size(u, u), style = Stroke(2.5f))
+        drawRect(navy, Offset(sp.mid * u, sp.mid * u), Size(u, u), style = Stroke(7f))
+        drawRect(gold, Offset(sp.mid * u, sp.mid * u), Size(u, u), style = Stroke(2.5f))
 
         // cell lines: identical thin solid lines on every cell
-        for (r in 0..4) for (c in 0..4) {
-            if (c == 2 && r == 2) continue
+        for (r in 0 until n) for (c in 0 until n) {
+            if (c == sp.mid && r == sp.mid) continue
             drawRect(Color(0xFFC8BDA3), Offset(c * u, r * u), Size(u, u), style = Stroke(2f))
         }
 
@@ -403,7 +412,7 @@ fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMov
         // tokens (back to front), with a soft shadow; movable ones get a highlight ring
         val ids = if (anim == null) movableTokens(state) else emptySet()
         val laid = layoutTokens(state)
-        val moving = anim?.let { a -> laid.firstOrNull { it.player == a.player && it.id == a.token }?.let { animatedDraw(a, it) } }
+        val moving = anim?.let { a -> laid.firstOrNull { it.player == a.player && it.id == a.token }?.let { animatedDraw(sp, a, it) } }
         val drawList = laid.filterNot { anim != null && it.player == anim.player && it.id == anim.token }
             .sortedBy { it.center.y } + listOfNotNull(moving)
         drawList.forEach { t ->
@@ -424,7 +433,7 @@ fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMov
         // finished players: golden crown with their finishing position over their home box
         state.ranking.forEachIndexed { place, p ->
             if (p in state.players) {
-                val (c, r) = RING[START[p]]
+                val (c, r) = sp.ring[sp.start[p]]
                 if (state.positions[p].any { it == HOME }) drawCrown((c + .5f) * u, (r + .14f) * u, u * .34f, place + 1)   // tokens back home: small crown on top
                 else drawCrown((c + .5f) * u, (r + .5f) * u, u * .72f, place + 1)
             }

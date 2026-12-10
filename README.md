@@ -1,6 +1,6 @@
 # Chokana — Android Kotlin game (Jetpack Compose)
 
-Hot-seat board game for 2-4 players on a 5x5 board, built from `game_rules.txt` and the supplied board image.
+Hot-seat board game for 2-4 players on a 5x5 or 7x7 board, built from `game_rules.txt` and the supplied board image.
 
 ## Open and run
 
@@ -16,6 +16,10 @@ Cells are named like Excel (A–E columns, 1–5 rows): yellow home E3, blue C1,
 - Captures: landing on another colour's token on any outer or inner cell sends it back home. Home boxes and the centre are safe. Reaching the centre gives no extra roll.
 - 4 or 8 gives an extra roll. If a 4/8 can't be used yet (no token out), it is kept: roll again, bring a token out with a 1, then use the kept value.
 - Finished players leave the rotation; the game ends when three have finished.
+
+## Board size (chosen on the game-mode screen)
+- **5x5 grid**: as described above (outer round, one inner loop, centre).
+- **7x7 grid** (columns A-G, rows 1-7; yellow home G4, blue D1, green A4, red D7, centre D4). Everything else is the same; only the inner path differs. Yellow: HOME -> G3 -> full outer round -> G4 -> G3 -> G2 -> ring 2: F2 E2 D2 C2 B2 B3 B4 B5 B6 C6 D6 E6 F6 F5 F4 F3 (full loop) -> ring 3: E3 D3 C3 C4 C5 D5 E5 E4 (full loop) -> D4 (centre, exact roll). Other colours use the same path rotated to their side.
 
 ## Modes
 - **Single mode**: every player plays for themselves (2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all).
