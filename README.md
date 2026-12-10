@@ -12,7 +12,7 @@ Cells are named like Excel (A–E columns, 1–5 rows): yellow home E3, blue C1,
 
 - A 1 brings a token out to the cell next to home (yellow: E2). Tokens then move freely with any dice value.
 - Path (yellow): E2 → full outer round → E3 → E2 → inner ring D2 C2 B2 B3 B4 C4 D4 D3 → C3. Other colours use the same path rotated to their side.
-- The only exact roll is the last one: a token can't overshoot the centre, so from D3 it needs a 1.
+- The only exact roll is the last one: from D3 it needs a 1. If a roll overshoots the centre, the token keeps circling the innermost loop (5x5: D2..D3, 7x7: E3..E4) and tries again with its next roll until the roll is exact.
 - Captures: landing on another colour's token on any outer or inner cell sends it back home. Home boxes and the centre are safe. Reaching the centre gives no extra roll.
 - 4 or 8 gives an extra roll. If a 4/8 can't be used yet (no token out), it is kept: roll again, bring a token out with a 1, then use the kept value.
 - Finished players leave the rotation; the game ends when three have finished.

@@ -372,7 +372,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             if (anim == null) scope.launch {
                 // hop one cell at a time, then apply the move to the game state
                 val from = state.positions[state.actor][mv.token]
-                val hops = animHops(from, mv.to)
+                val hops = animHops(state.spec, from, mv.to)
                 val a = Animatable(0f)
                 anim = MoveAnim(state.actor, mv.token, from, mv.to)
                 var last = 0

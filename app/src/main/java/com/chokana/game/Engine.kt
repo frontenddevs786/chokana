@@ -38,6 +38,8 @@ class BoardSpec(val n: Int) {
     val outerEnd = track + mid - 1
     /** Centre cell: the only place that needs an exact roll. */
     val final = outerEnd + inner.size + 1
+    /** First position of the innermost loop (the 8 cells around the centre). A token that overshoots the centre circles it. */
+    val loopStart = final - 8
     val safe: Set<Pair<Int, Int>> = start.map { ring[it] }.toSet()   // the four home boxes
 
     fun globalIndex(player: Int, rel: Int) = (start[player] + rel) % track
@@ -97,7 +99,11 @@ fun legalMoves(pos: List<Int>, dice: Int, sp: BoardSpec, locked: Boolean = false
         // Tokens move freely; the only stop is before the centre (exact roll to land on C3).
         // locked: a token may travel the outer track up to its entry cell (E2 / G2) but cannot step into the inner path
         val limit = if (locked) sp.outerEnd else sp.final
-        if (p != HOME && p < sp.final && p + dice <= limit) moves += Move(i, p + dice)
+        if (p != HOME && p < sp.final) {
+            if (p + dice <= limit) moves += Move(i, p + dice)
+            // overshooting the centre: the token keeps circling the innermost loop until an exact roll lands on the centre
+            else if (!locked && p >= sp.loopStart) moves += Move(i, sp.loopStart + (p - sp.loopStart + dice - 8))
+        }
     }
     return moves
 }
@@ -352,7 +358,14 @@ fun readyToGoInside(pos: Int, sp: BoardSpec) = pos >= sp.track && pos < sp.final
 /** A token hopping from [from] to [to]; [progress] runs 0..hops (one unit per cell). */
 data class MoveAnim(val player: Int, val token: Int, val from: Int, val to: Int, val progress: Float = 0f)
 
-fun animHops(from: Int, to: Int) = if (from == HOME) 1 else to - from
+/** Positions a token visits for a move, start included: usually from..to, but a move that wrapped round the innermost loop goes on past its end. */
+fun movePath(sp: BoardSpec, from: Int, to: Int): List<Int> = when {
+    from == HOME -> listOf(HOME, 1)
+    to > from -> (from..to).toList()
+    else -> (from until sp.final).toList() + (sp.loopStart..to).toList()
+}
+
+fun animHops(sp: BoardSpec, from: Int, to: Int) = movePath(sp, from, to).size - 1
 
 private fun stepCenter(sp: BoardSpec, p: Int, q: Int, homeSlot: Offset): Offset = when {
     q == HOME -> homeSlot
@@ -362,7 +375,7 @@ private fun stepCenter(sp: BoardSpec, p: Int, q: Int, homeSlot: Offset): Offset 
 
 /** Where the hopping token is drawn right now: cell by cell, with a small jump between cells. */
 fun animatedDraw(sp: BoardSpec, a: MoveAnim, base: TokenDraw): TokenDraw {
-    val seq = if (a.from == HOME) listOf(HOME, 1) else (a.from..a.to).toList()
+    val seq = movePath(sp, a.from, a.to)
     val i = a.progress.toInt().coerceIn(0, seq.size - 2)
     val f = (a.progress - i).coerceIn(0f, 1f)
     val c0 = stepCenter(sp, a.player, seq[i], base.center)
