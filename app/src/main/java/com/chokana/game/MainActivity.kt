@@ -143,15 +143,17 @@ fun LeaveDialog(playerColor: Color, onStay: () -> Unit, onLeave: () -> Unit) {
                     modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(26.dp),
                     border = BorderStroke(1.5.dp, Color(0xFFFF6B6B)),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
                     colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80))
-                ) { Text("Leave", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                ) { Text("Leave", fontSize = 16.sp, fontWeight = FontWeight.Bold, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
                 Button(
                     onClick = onStay,
                     modifier = Modifier.weight(1f).height(52.dp),
                     shape = RoundedCornerShape(26.dp),
+                    contentPadding = PaddingValues(horizontal = 4.dp),
                     colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
-                ) { Text("Keep playing", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+                ) { Text("Keep playing", fontSize = 16.sp, fontWeight = FontWeight.Bold, maxLines = 1, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()) }
             }
         }
     }
