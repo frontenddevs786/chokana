@@ -53,6 +53,15 @@ object Sounds {
         join(*parts.toTypedArray())
     }
 
+    /** "Ready, ready, GO!" - two short beeps and a long, bright one. */
+    private val startBuf by lazy {
+        join(
+            tone(440.0, 440.0, 150, .6), silence(90),
+            tone(440.0, 440.0, 150, .6), silence(90),
+            tone(660.0, 1320.0, 520, .7, harmonic = .35)
+        )
+    }
+
     private fun play(data: ShortArray) {
         try {
             val track = AudioTrack.Builder()
@@ -78,10 +87,11 @@ object Sounds {
     }
 
     /** Builds every sound up front (called while the splash screen is showing). */
-    fun preload() { hopBuf; captureBuf; centreBuf; rollBuf }
+    fun preload() { hopBuf; captureBuf; centreBuf; rollBuf; startBuf }
 
     fun hop() = play(hopBuf)
     fun capture() = play(captureBuf)
     fun centre() = play(centreBuf)
     fun roll() = play(rollBuf)
+    fun start() = play(startBuf)
 }

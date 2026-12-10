@@ -24,6 +24,11 @@ import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.graphics.Shadow
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
@@ -92,9 +97,9 @@ fun App() {
         screen == "splash" -> SplashScreen { screen = "home" }
         screen == "home" -> HomeScreen { screen = "setup" }
         screen == "setup" -> SetupScreen(setup, onChange = { setup = it }, onBack = { screen = "home" }) {
-            state = newGame(setup.count, setup.teams); screen = "game"
+            Sounds.start(); state = newGame(setup.count, setup.teams); screen = "game"
         }
-        state.gameOver -> GameOverScreen(state, onNew = { state = newGame(setup.count, setup.teams) }, onHome = { screen = "home" })
+        state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams) }, onHome = { screen = "home" })
         else -> GameScreen(state) { state = it }
     }
 }
@@ -267,7 +272,14 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
         ) {
             Box(Modifier.size(22.dp).background(PLAYER_COLORS[state.current], RoundedCornerShape(11.dp)))
             Spacer(Modifier.width(10.dp))
-            Text(state.message, fontSize = 17.sp, fontWeight = FontWeight.Medium)
+            // Fixed height of exactly two text lines, so the board never moves whether the message is one or two lines long.
+            val twoLines = with(LocalDensity.current) { (21.sp * 2).toDp() }
+            Box(Modifier.weight(1f).height(twoLines), contentAlignment = Alignment.CenterStart) {
+                Text(
+                    state.message, fontSize = 16.sp, lineHeight = 21.sp, fontWeight = FontWeight.Medium,
+                    maxLines = 2, overflow = TextOverflow.Ellipsis
+                )
+            }
         }
         Spacer(Modifier.height(12.dp))
         Board(state, anim, onChoose = { q, i -> Sounds.capture(); update(Engine.chooseCapture(state, q, i)) }) { mv ->
@@ -500,52 +512,139 @@ fun DrawScope.drawCrown(cx: Float, cy: Float, w: Float, place: Int) {
     }
 }
 
+/** Looping firework bursts drawn behind the winning screen. */
+@Composable
+fun Fireworks(modifier: Modifier = Modifier) {
+    val t by rememberInfiniteTransition(label = "fireworks").animateFloat(
+        0f, 1f, infiniteRepeatable(tween(7000, easing = LinearEasing)), label = "fwTime"
+    )
+    // x, y (fraction of the screen), phase offset, radius (fraction of the width), colour
+    val bursts = remember {
+        listOf(
+            listOf(.20f, .13f, .00f, .20f), listOf(.80f, .11f, .28f, .22f), listOf(.52f, .06f, .55f, .17f),
+            listOf(.10f, .36f, .75f, .15f), listOf(.90f, .34f, .42f, .16f), listOf(.35f, .24f, .90f, .14f)
+        )
+    }
+    val palette = listOf(Color(0xFFFFD54F), Color(0xFFFF4DD2), Color(0xFFFF9800), Color(0xFF4FC3F7), Color(0xFF8BFF6A), Color(0xFFFF5252))
+    Canvas(modifier) {
+        bursts.forEachIndexed { i, b ->
+            val f = (t * 3f + b[2]) % 1f                      // 3 bursts per loop, each at its own phase
+            if (f < .04f) return@forEachIndexed
+            val grow = 1f - (1f - f) * (1f - f)               // ease-out
+            val alpha = (1f - f).coerceIn(0f, 1f)
+            val r = b[3] * size.width * grow
+            val c = Offset(b[0] * size.width, b[1] * size.height)
+            val col = palette[(i + (t * 3f + b[2]).toInt()) % palette.size]
+            val rays = 22
+            for (k in 0 until rays) {
+                val a = 2.0 * PI * k / rays
+                val dir = Offset(kotlin.math.cos(a).toFloat(), kotlin.math.sin(a).toFloat())
+                drawLine(col.copy(alpha = alpha), c + dir * (r * .55f), c + dir * r, strokeWidth = 3.5f, cap = StrokeCap.Round)
+                drawCircle(Color.White.copy(alpha = alpha), 3.2f, c + dir * r)
+            }
+            drawCircle(col.copy(alpha = alpha * .35f), r * .22f, c)
+        }
+    }
+}
+
+private val RESULT_GOLD = Color(0xFFFFC928)
+
 @Composable
 fun GameOverScreen(state: GameState, onNew: () -> Unit, onHome: () -> Unit) {
     val n = state.ranking.size
-    fun label(i: Int) = when {
-        i == 0 -> "1st Place – Winner"
-        i == n - 1 -> "${i + 1}${if (i == 1) "nd" else if (i == 2) "rd" else "th"} Place – Loser"
-        i == 1 -> "2nd Place – Runner-up"
-        else -> "3rd Place – Third place"
+    fun result(i: Int) = when {
+        i == 0 -> "Winner"
+        i == n - 1 -> "Loser"
+        i == 1 -> "Runner-up"
+        else -> "Third place"
     }
+    // (players shown on the row, result label, rank 1-based)
+    val rows: List<Triple<List<Int>, String, Int>> = if (state.teams) {
+        val win = (0..1).first { t -> t in state.ranking && t + 2 in state.ranking }
+        listOf(listOf(win, win + 2) to "Winner", listOf(1 - win, 3 - win) to "Loser")
+            .mapIndexed { i, (pl, r) -> Triple(pl, r, i + 1) }
+    } else state.ranking.mapIndexed { i, p -> Triple(listOf(p), result(i), i + 1) }
+    val winners = rows.first().first
+
     Box(Modifier.fillMaxSize().background(BG_BRUSH)) {
-        Column(Modifier.fillMaxSize().padding(24.dp), Arrangement.Center, Alignment.CenterHorizontally) {
-            Text("Game Over", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
-            Spacer(Modifier.height(22.dp))
-            if (state.teams) {
-                val win = (0..1).first { t -> t in state.ranking && t + 2 in state.ranking }
-                val teamLine = { t: Int -> "${NAMES[t]} & ${NAMES[t + 2]}" }
-                val (a, b) = if (win == 0) 0 to 1 else 1 to 0
-                for ((t, title) in listOf(a to "Winner team", b to "Runner-up team")) {
-                    Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        for (p in listOf(t, t + 2)) {
-                            Box(Modifier.size(22.dp).background(PLAYER_COLORS[p], RoundedCornerShape(11.dp)).border(1.5.dp, Color.White, RoundedCornerShape(11.dp)))
-                            Spacer(Modifier.width(6.dp))
-                        }
-                        Spacer(Modifier.width(4.dp))
-                        Text("$title: ${teamLine(t)}", color = Color.White, fontSize = 18.sp)
-                    }
+        Fireworks(Modifier.fillMaxSize())
+        Column(Modifier.fillMaxSize().padding(horizontal = 22.dp, vertical = 16.dp), Arrangement.Center, Alignment.CenterHorizontally) {
+            // winner crown + pawn(s)
+            Canvas(Modifier.fillMaxWidth().height(150.dp)) {
+                val cx = size.width / 2
+                drawCrown(cx, size.height * .27f, size.height * .72f, 1)
+                val h = size.height * .52f
+                val gap = h * .95f
+                winners.forEachIndexed { k, p ->
+                    drawPawn(PLAYER_COLORS[p], cx + (k - (winners.size - 1) / 2f) * gap, size.height * .76f, h, golden = true)
                 }
-            } else {
-                state.ranking.forEachIndexed { i, p ->
-                    Row(Modifier.padding(6.dp), verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(22.dp).background(PLAYER_COLORS[p], RoundedCornerShape(11.dp)).border(1.5.dp, Color.White, RoundedCornerShape(11.dp)))
-                        Spacer(Modifier.width(10.dp))
-                        Text("${label(i)}: ${NAMES[p]}", color = Color.White, fontSize = 18.sp)
+            }
+            Text(
+                "CHOKANA", color = GOLD, fontSize = 30.sp, fontWeight = FontWeight.ExtraBold, letterSpacing = 6.sp,
+                style = TextStyle(shadow = Shadow(Color(0xFF5D3A00), Offset(2f, 4f), 6f))
+            )
+            Spacer(Modifier.height(14.dp))
+
+            // "Congratulations!" ribbon with gold scroll ends
+            Row(Modifier.fillMaxWidth().height(60.dp), verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.width(14.dp).fillMaxHeight(.95f).background(
+                    Brush.horizontalGradient(listOf(Color(0xFFFFF176), Color(0xFFFFB300), Color(0xFF8D5B00))), RoundedCornerShape(7.dp)))
+                Box(
+                    Modifier.weight(1f).fillMaxHeight()
+                        .background(Brush.verticalGradient(listOf(Color(0xFF1E5FB8), Color(0xFF0B2F6B))), RoundedCornerShape(10.dp))
+                        .border(2.5.dp, GOLD, RoundedCornerShape(10.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "Congratulations!", fontSize = 28.sp, fontWeight = FontWeight.ExtraBold, color = RESULT_GOLD,
+                        style = TextStyle(shadow = Shadow(Color(0xFF3E2A00), Offset(2f, 4f), 4f)), maxLines = 1
+                    )
+                }
+                Box(Modifier.width(14.dp).fillMaxHeight(.95f).background(
+                    Brush.horizontalGradient(listOf(Color(0xFF8D5B00), Color(0xFFFFB300), Color(0xFFFFF176))), RoundedCornerShape(7.dp)))
+            }
+
+            // results panel
+            Column(
+                Modifier.fillMaxWidth().padding(horizontal = 12.dp)
+                    .background(Brush.verticalGradient(listOf(Color(0xFF123F85), Color(0xFF0A2250))),
+                        RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .border(2.dp, GOLD.copy(alpha = .85f), RoundedCornerShape(bottomStart = 18.dp, bottomEnd = 18.dp))
+                    .padding(horizontal = 16.dp, vertical = 10.dp)
+            ) {
+                rows.forEachIndexed { i, (players, label, rank) ->
+                    if (i > 0) Box(Modifier.fillMaxWidth().height(1.dp).background(Color.White.copy(alpha = .12f)))
+                    Row(Modifier.fillMaxWidth().padding(vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.width(34.dp), contentAlignment = Alignment.Center) {
+                            if (rank == 1) Canvas(Modifier.size(30.dp)) { drawCrown(size.width / 2, size.height / 2, size.width, 1) }
+                            else Text("$rank", color = Color.White.copy(alpha = .7f), fontSize = 18.sp, fontWeight = FontWeight.Bold)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        for (p in players) Canvas(Modifier.size(30.dp, 36.dp)) {
+                            drawPawn(PLAYER_COLORS[p], size.width / 2, size.height / 2, size.height)
+                        }
+                        Spacer(Modifier.width(8.dp))
+                        Text(
+                            players.joinToString(" & ") { NAMES[it] }, color = Color.White, fontSize = 18.sp,
+                            fontWeight = FontWeight.SemiBold, modifier = Modifier.weight(1f), maxLines = 1, overflow = TextOverflow.Ellipsis
+                        )
+                        Text(label, color = RESULT_GOLD, fontSize = if (rank == 1) 20.sp else 17.sp, fontWeight = FontWeight.ExtraBold)
                     }
                 }
             }
-            Spacer(Modifier.height(30.dp))
-            Button(
-                onClick = onNew, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK)
-            ) { Text("Start New Game", fontSize = 18.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.height(10.dp))
-            OutlinedButton(
-                onClick = onHome, modifier = Modifier.fillMaxWidth().height(54.dp), shape = RoundedCornerShape(27.dp),
-                border = BorderStroke(1.5.dp, Color.White.copy(alpha = .6f))
-            ) { Text("Back to Home", color = Color.White, fontSize = 18.sp) }
+            Spacer(Modifier.height(26.dp))
+
+            // Menu / Replay
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                for ((text, click) in listOf("Menu" to onHome, "Replay" to onNew)) Button(
+                    onClick = click,
+                    modifier = Modifier.weight(1f).height(54.dp),
+                    shape = RoundedCornerShape(27.dp),
+                    border = BorderStroke(2.5.dp, GOLD),
+                    colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
+                ) { Text(text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
+            }
         }
     }
 }

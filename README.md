@@ -25,7 +25,8 @@ Cells are named like Excel (A–E columns, 1–5 rows): yellow home E3, blue C1,
 ## Capture rules
 - A lone token is captured when an opponent lands on it. Every captured token earns the capturer a bonus move of 4.
 - Two tokens of the same player (companion mode: of the same team, any mix of the two colours) in one cell are safe.
-- With three or more in a cell only one is captured; in companion mode the capturer taps which token to capture.
+- With three in a cell only one is captured; in companion mode (2+1 mix) the capturer taps which token to capture.
+- Companion mode: four team tokens in one cell mixing both colours (3+1, 2+2, 1+3) are safe.
 
 ## Companion mode: finished players
 A finished player stays in the rotation. On each of their next turns one token comes back from the centre to their home; once all four are home they roll the dice and the values move their partner's tokens.

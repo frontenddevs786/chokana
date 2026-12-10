@@ -113,9 +113,15 @@ object Engine {
                 val qp = pos[q][i]
                 if (qp != HOME && cellOf(q, qp) == cell) groups.getOrPut(if (s.teams) teamOf(q) else q) { mutableListOf() }.add(q to i)
             }
-            for (g in groups.values) when {
-                g.size == 1 || (g.size >= 3 && g.map { it.first }.distinct().size == 1) -> { pos[g[0].first][g[0].second] = HOME; captured++ }
-                g.size >= 3 -> choice = g
+            for (g in groups.values) {
+                val colours = g.map { it.first }.distinct().size
+                when {
+                    g.size == 2 -> {}   // a pair (same player, or same team in companion mode) is safe
+                    g.size >= 4 && colours > 1 -> {}   // companion mode: 4 team tokens mixing both colours (3+1, 2+2, 1+3) are safe
+                    g.size == 1 || colours == 1 -> { pos[g[0].first][g[0].second] = HOME; captured++ }   // lone token, or 3+ of one colour: one is captured
+                    // 3 team tokens mixing two colours (2+1, 1+2): the mover picks which one to capture
+                    else -> choice = g
+                }
             }
         }
         if (choice.isNotEmpty())
