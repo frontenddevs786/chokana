@@ -30,6 +30,8 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.unit.sp
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -86,12 +88,10 @@ fun App() {
     BackHandler(enabled = screen == "setup" || screen == "game") {
         if (screen == "game" && !state.gameOver) confirmLeave = true else screen = "home"
     }
-    if (confirmLeave) AlertDialog(
-        onDismissRequest = { confirmLeave = false },
-        title = { Text("Leave the game?") },
-        text = { Text("The game in progress will be lost.") },
-        confirmButton = { TextButton(onClick = { confirmLeave = false; screen = "home" }) { Text("Leave") } },
-        dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Stay") } }
+    if (confirmLeave) LeaveDialog(
+        playerColor = PLAYER_COLORS[state.current],
+        onStay = { confirmLeave = false },
+        onLeave = { confirmLeave = false; screen = "home" }
     )
     when {
         screen == "splash" -> SplashScreen { screen = "home" }
@@ -101,6 +101,59 @@ fun App() {
         }
         state.gameOver -> GameOverScreen(state, onNew = { Sounds.start(); state = newGame(setup.count, setup.teams, setup.size) }, onHome = { screen = "home" })
         else -> GameScreen(state) { state = it }
+    }
+}
+
+/** Confirmation shown when the player presses back during a game. */
+@Composable
+fun LeaveDialog(playerColor: Color, onStay: () -> Unit, onLeave: () -> Unit) {
+    val pop = remember { Animatable(0.85f) }
+    LaunchedEffect(Unit) { pop.animateTo(1f, tween(220, easing = FastOutSlowInEasing)) }
+    Dialog(onDismissRequest = onStay, properties = DialogProperties(usePlatformDefaultWidth = false)) {
+        Column(
+            Modifier.padding(horizontal = 28.dp).fillMaxWidth().scale(pop.value)
+                .shadow(24.dp, RoundedCornerShape(28.dp))
+                .background(Brush.verticalGradient(listOf(Color(0xFF1F3A5F), NAVY, NAVY_DARK)), RoundedCornerShape(28.dp))
+                .border(2.dp, GOLD.copy(alpha = .9f), RoundedCornerShape(28.dp))
+                .padding(horizontal = 24.dp, vertical = 26.dp),
+            horizontalAlignment = Alignment.CenterHorizontally
+        ) {
+            // badge with the current player's pawn
+            Box(
+                Modifier.size(84.dp)
+                    .background(Brush.radialGradient(listOf(playerColor.copy(alpha = .35f), Color.White.copy(alpha = .06f))), RoundedCornerShape(42.dp))
+                    .border(2.dp, GOLD, RoundedCornerShape(42.dp)),
+                contentAlignment = Alignment.Center
+            ) {
+                Canvas(Modifier.size(44.dp, 52.dp)) { drawPawn(playerColor, size.width / 2, size.height / 2, size.height, golden = false) }
+            }
+            Spacer(Modifier.height(18.dp))
+            Text("Leave the game?", color = Color.White, fontSize = 24.sp, fontWeight = FontWeight.ExtraBold, textAlign = TextAlign.Center)
+            Spacer(Modifier.height(8.dp))
+            Box(Modifier.width(48.dp).height(3.dp).background(GOLD, RoundedCornerShape(2.dp)))
+            Spacer(Modifier.height(14.dp))
+            Text(
+                "Your game in progress will be lost and can't be resumed.",
+                color = Color.White.copy(alpha = .75f), fontSize = 15.sp, lineHeight = 21.sp, textAlign = TextAlign.Center
+            )
+            Spacer(Modifier.height(26.dp))
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+                OutlinedButton(
+                    onClick = onLeave,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    border = BorderStroke(1.5.dp, Color(0xFFFF6B6B)),
+                    colors = ButtonDefaults.outlinedButtonColors(contentColor = Color(0xFFFF8A80))
+                ) { Text("Leave", fontSize = 17.sp, fontWeight = FontWeight.Bold) }
+                Button(
+                    onClick = onStay,
+                    modifier = Modifier.weight(1f).height(52.dp),
+                    shape = RoundedCornerShape(26.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = GOLD, contentColor = NAVY_DARK),
+                    elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
+                ) { Text("Keep playing", fontSize = 17.sp, fontWeight = FontWeight.Bold, maxLines = 1) }
+            }
+        }
     }
 }
 
@@ -652,7 +705,7 @@ fun GameOverScreen(state: GameState, onNew: () -> Unit, onHome: () -> Unit) {
                     border = BorderStroke(2.5.dp, GOLD),
                     colors = ButtonDefaults.buttonColors(containerColor = Color(0xFF1565C0), contentColor = Color.White),
                     elevation = ButtonDefaults.buttonElevation(defaultElevation = 6.dp)
-                ) { Text(text, fontSize = 20.sp, fontWeight = FontWeight.ExtraBold, fontStyle = androidx.compose.ui.text.font.FontStyle.Italic) }
+                ) { Text(text, fontSize = 20.sp, fontWeight = FontWeight.Bold) }
             }
         }
     }

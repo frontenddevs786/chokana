@@ -53,12 +53,34 @@ object Sounds {
         join(*parts.toTypedArray())
     }
 
-    /** "Ready, ready, GO!" - two short beeps and a long, bright one. */
+    /** Soft bell-like note: fundamental plus gentle overtones, smooth attack, long natural decay. */
+    private fun bell(f: Double, ms: Int, vol: Double = .5): ShortArray {
+        val n = SR * ms / 1000
+        return ShortArray(n) { i ->
+            val t = i.toDouble() / n
+            val x = 2 * PI * f * i / SR
+            val env = minOf(1.0, i / 330.0) * exp(-4.2 * t)
+            val v = sin(x) + .28 * sin(2 * x) * exp(-6.0 * t) + .10 * sin(3 * x) * exp(-9.0 * t)
+            (v * env * vol * Short.MAX_VALUE / 1.4).toInt().toShort()
+        }
+    }
+
+    /** Mixes notes, each starting at its own offset in ms. */
+    private fun mix(vararg notes: Pair<Int, ShortArray>): ShortArray {
+        val len = notes.maxOf { SR * it.first / 1000 + it.second.size }
+        val acc = IntArray(len)
+        for ((at, a) in notes) { val o = SR * at / 1000; for (i in a.indices) acc[o + i] += a[i].toInt() }
+        return ShortArray(len) { acc[it].coerceIn(-32767, 32767).toShort() }
+    }
+
+    /** Pleasant start jingle: a rising C major arpeggio of soft bells ending on a bright, ringing high C. */
     private val startBuf by lazy {
-        join(
-            tone(440.0, 440.0, 150, .6), silence(90),
-            tone(440.0, 440.0, 150, .6), silence(90),
-            tone(660.0, 1320.0, 520, .7, harmonic = .35)
+        mix(
+            0 to bell(523.25, 700, .45),      // C5
+            130 to bell(659.25, 700, .45),    // E5
+            260 to bell(783.99, 800, .45),    // G5
+            390 to bell(1046.5, 1300, .55),   // C6
+            390 to bell(523.25, 1300, .30)    // C5 underneath for warmth
         )
     }
 
