@@ -42,6 +42,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
@@ -75,7 +77,17 @@ fun App() {
     var screen by remember { mutableStateOf("splash") }
     var setup by remember { mutableStateOf(Setup()) }
     var state by remember { mutableStateOf(GameState()) }
-    BackHandler(enabled = screen == "setup" || screen == "game") { screen = "home" }
+    var confirmLeave by remember { mutableStateOf(false) }
+    BackHandler(enabled = screen == "setup" || screen == "game") {
+        if (screen == "game" && !state.gameOver) confirmLeave = true else screen = "home"
+    }
+    if (confirmLeave) AlertDialog(
+        onDismissRequest = { confirmLeave = false },
+        title = { Text("Leave the game?") },
+        text = { Text("The game in progress will be lost.") },
+        confirmButton = { TextButton(onClick = { confirmLeave = false; screen = "home" }) { Text("Leave") } },
+        dismissButton = { TextButton(onClick = { confirmLeave = false }) { Text("Stay") } }
+    )
     when {
         screen == "splash" -> SplashScreen { screen = "home" }
         screen == "home" -> HomeScreen { screen = "setup" }
@@ -176,20 +188,19 @@ fun ModeCard(title: String, subtitle: String, selected: Boolean, onClick: () -> 
 
 @Composable
 fun TeamChips(a: Int, b: Int) {
-    Row(Modifier.clip(RoundedCornerShape(14.dp)).background(Color.White.copy(alpha = .1f)).padding(horizontal = 12.dp, vertical = 8.dp),
-        verticalAlignment = Alignment.CenterVertically) {
-        for (p in listOf(a, b)) {
-            Box(Modifier.size(18.dp).background(PLAYER_COLORS[p], RoundedCornerShape(9.dp)).border(1.5.dp, Color.White, RoundedCornerShape(9.dp)))
-            Spacer(Modifier.width(6.dp))
-        }
-        Text("${NAMES[a]} & ${NAMES[b]}", color = Color.White, fontSize = 14.sp)
+    Row(
+        Modifier.clip(RoundedCornerShape(12.dp)).background(Color.White.copy(alpha = .1f)).padding(8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp), verticalAlignment = Alignment.CenterVertically
+    ) {
+        for (p in listOf(a, b))
+            Box(Modifier.size(30.dp).background(PLAYER_COLORS[p], RoundedCornerShape(8.dp)).border(2.dp, Color.White, RoundedCornerShape(8.dp)))
     }
 }
 
 @Composable
 fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onPlay: () -> Unit) {
     Box(Modifier.fillMaxSize().background(BG_BRUSH)) {
-        Column(Modifier.fillMaxSize().padding(24.dp)) {
+        Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(24.dp)) {
             TextButton(onClick = onBack) { Text("← Back", color = Color.White.copy(alpha = .8f), fontSize = 16.sp) }
             Spacer(Modifier.height(8.dp))
             Text("Choose game mode", color = Color.White, fontSize = 28.sp, fontWeight = FontWeight.ExtraBold)
@@ -212,11 +223,6 @@ fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onP
                         }
                     }
                 }
-                Spacer(Modifier.height(10.dp))
-                Text(
-                    when (setup.count) { 2 -> "Red and Blue play."; 3 -> "Red, Yellow and Blue play."; else -> "Red, Yellow, Blue and Green play." },
-                    color = Color.White.copy(alpha = .6f), fontSize = 12.sp
-                )
             }
             Spacer(Modifier.height(16.dp))
             ModeCard("Companion Mode", "4 players in two teams. Partners never capture each other, and a team wins when both partners finish.",
@@ -227,7 +233,7 @@ fun SetupScreen(setup: Setup, onChange: (Setup) -> Unit, onBack: () -> Unit, onP
                     TeamChips(1, 3)
                 }
             }
-            Spacer(Modifier.weight(1f))
+            Spacer(Modifier.height(24.dp))
             Text("Red always starts.", color = Color.White.copy(alpha = .6f), fontSize = 13.sp, modifier = Modifier.align(Alignment.CenterHorizontally))
             Spacer(Modifier.height(10.dp))
             Button(
@@ -245,7 +251,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
     // Only a roll with no possible move is resolved automatically (after a short pause).
     // Tokens are never moved for the player.
     LaunchedEffect(state) {
-        if (!state.canRoll && state.legal.isEmpty() && !state.gameOver) {
+        if (!state.canRoll && state.legal.isEmpty() && state.choice.isEmpty() && !state.gameOver) {
             delay(1000)
             update(Engine.advance(state))
         }
@@ -264,13 +270,13 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             Text(state.message, fontSize = 17.sp, fontWeight = FontWeight.Medium)
         }
         Spacer(Modifier.height(12.dp))
-        Board(state, anim) { mv ->
+        Board(state, anim, onChoose = { q, i -> Sounds.capture(); update(Engine.chooseCapture(state, q, i)) }) { mv ->
             if (anim == null) scope.launch {
                 // hop one cell at a time, then apply the move to the game state
-                val from = state.positions[state.current][mv.token]
+                val from = state.positions[state.actor][mv.token]
                 val hops = animHops(from, mv.to)
                 val a = Animatable(0f)
-                anim = MoveAnim(state.current, mv.token, from, mv.to)
+                anim = MoveAnim(state.actor, mv.token, from, mv.to)
                 var last = 0
                 Sounds.hop()
                 a.animateTo(hops.toFloat(), tween(hops * 190, easing = LinearEasing)) {
@@ -279,7 +285,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                     if (st > last && st < hops) { last = st; Sounds.hop() }
                 }
                 val ns = Engine.move(state, mv)
-                val p = state.current
+                val p = state.actor
                 val captured = (0..3).any { q -> q != p && (0..3).any { i -> state.positions[q][i] != HOME && ns.positions[q][i] == HOME } }
                 when {
                     captured -> Sounds.capture()
@@ -307,17 +313,25 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
 }
 
 @Composable
-fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
+fun Board(state: GameState, anim: MoveAnim?, onChoose: (Int, Int) -> Unit, onMove: (Move) -> Unit) {
     Canvas(
         Modifier.fillMaxWidth().aspectRatio(1f).shadow(8.dp, RoundedCornerShape(14.dp)).clip(RoundedCornerShape(14.dp)).pointerInput(state, anim == null) {
             detectTapGestures { tap ->
                 if (anim != null) return@detectTapGestures
+                if (state.choice.isNotEmpty()) {          // pick which opponent token of a stack to capture
+                    val uu = size.width / 5f
+                    val gg = Offset(tap.x / uu, tap.y / uu)
+                    val pick = layoutTokens(state).filter { (it.player to it.id) in state.choice }
+                        .minByOrNull { (it.center - gg).getDistance() } ?: return@detectTapGestures
+                    if ((pick.center - gg).getDistance() <= 0.6f) onChoose(pick.player, pick.id)
+                    return@detectTapGestures
+                }
                 val ids = movableTokens(state)
                 if (ids.isEmpty()) return@detectTapGestures
                 val u = size.width / 5f
                 val g = Offset(tap.x / u, tap.y / u)
                 val best = layoutTokens(state)
-                    .filter { it.player == state.current && it.id in ids }
+                    .filter { it.player == state.actor && it.id in ids }
                     .minByOrNull { (it.center - g).getDistance() } ?: return@detectTapGestures
                 if ((best.center - g).getDistance() > 0.6f) return@detectTapGestures
                 moveFor(state, best.id)?.let(onMove)
@@ -385,7 +399,11 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
             val cx = t.center.x * u
             val cy = t.center.y * u
             drawPawn(PLAYER_COLORS[t.player], cx, cy, h, t.lift * u, t.golden)
-            if (t.player == state.current && t.id in ids) {
+            if ((t.player to t.id) in state.choice) {
+                drawCircle(Color.White, h * .62f, Offset(cx, cy), style = Stroke(7f))
+                drawCircle(Color(0xFFD32F2F), h * .62f, Offset(cx, cy), style = Stroke(4f))
+            }
+            if (t.player == state.actor && t.id in ids) {
                 drawCircle(Color.White, h * .62f, Offset(cx, cy), style = Stroke(6f))
                 drawCircle(ink, h * .62f, Offset(cx, cy), style = Stroke(3f))
             }
@@ -393,9 +411,10 @@ fun Board(state: GameState, anim: MoveAnim?, onMove: (Move) -> Unit) {
 
         // finished players: golden crown with their finishing position over their home box
         state.ranking.forEachIndexed { place, p ->
-            if (state.positions[p].all { it == FINAL }) {
+            if (p in state.players) {
                 val (c, r) = RING[START[p]]
-                drawCrown((c + .5f) * u, (r + .5f) * u, u * .72f, place + 1)
+                if (state.positions[p].any { it == HOME }) drawCrown((c + .5f) * u, (r + .14f) * u, u * .34f, place + 1)   // tokens back home: small crown on top
+                else drawCrown((c + .5f) * u, (r + .5f) * u, u * .72f, place + 1)
             }
         }
     }
@@ -495,7 +514,7 @@ fun GameOverScreen(state: GameState, onNew: () -> Unit, onHome: () -> Unit) {
             Text("Game Over", color = Color.White, fontSize = 36.sp, fontWeight = FontWeight.ExtraBold)
             Spacer(Modifier.height(22.dp))
             if (state.teams) {
-                val win = (0..1).first { t -> (0..3).filter { it % 2 == t }.all { p -> state.positions[p].all { it == FINAL } } }
+                val win = (0..1).first { t -> t in state.ranking && t + 2 in state.ranking }
                 val teamLine = { t: Int -> "${NAMES[t]} & ${NAMES[t + 2]}" }
                 val (a, b) = if (win == 0) 0 to 1 else 1 to 0
                 for ((t, title) in listOf(a to "Winner team", b to "Runner-up team")) {

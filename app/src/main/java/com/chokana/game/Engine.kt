@@ -34,8 +34,13 @@ data class GameState(
     val gameOver: Boolean = false,
     val message: String = "Red's turn - roll the dice",
     val players: List<Int> = listOf(0, 1, 2, 3),   // colours in this game (indices into NAMES)
-    val teams: Boolean = false                      // companion mode: Yellow+Green vs Blue+Red
-)
+    val teams: Boolean = false,                     // companion mode: Yellow+Green vs Blue+Red
+    val choice: List<Pair<Int, Int>> = emptyList(), // (player, token) candidates the mover must pick one of to capture
+    val held: Int = 0                               // captures already made in the move waiting for [choice]
+) {
+    /** Whose tokens move now: normally the current player; a finished companion rolls for their partner. */
+    val actor: Int get() = if (teams && current in ranking) (current + 2) % 4 else current
+}
 
 /** Single mode: 2 players = Red & Blue, 3 = Red, Yellow & Blue, 4 = all. Companion mode is always 4 players. */
 fun newGame(count: Int, teams: Boolean): GameState {
@@ -80,8 +85,9 @@ object Engine {
         val ns = s.copy(canRoll = false, pending = s.pending + value, extra = extra, lastRoll = value)
         val o = options(ns)
         val who = NAMES[s.current]
-        return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$who rolled $value - tap a token to move ${o.first}")
-        else ns.copy(dice = null, legal = emptyList(), message = "$who rolled $value - no move")
+        val tail = if (s.actor != s.current) " for ${NAMES[s.actor]}" else ""
+        return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$who rolled $value$tail - tap a token to move ${o.first}")
+        else ns.copy(dice = null, legal = emptyList(), message = "$who rolled $value$tail - no move")
     }
 
     /** Called after a roll that left nothing to move: roll again if an extra roll is owed, otherwise next player. */
@@ -90,21 +96,46 @@ object Engine {
     fun move(s: GameState, m: Move): GameState {
         val v = s.dice ?: return s
         if (m !in s.legal) return s
-        val p = s.current
+        val p = s.actor
         val pos = s.positions.map { it.toMutableList() }
         pos[p][m.token] = m.to
 
-        // Capture on any outer or inner cell except the home boxes; the centre is protected.
+        // Capture rules (outer or inner cells; home boxes and the centre are safe):
+        //  - a lone token is captured,
+        //  - two tokens of the same player (or the same team in companion mode) in a cell are safe,
+        //  - three or more: only one is captured (the mover picks which when two colours share the cell).
         var captured = 0
+        var choice: List<Pair<Int, Int>> = emptyList()
         val cell = cellOf(p, m.to)
         if (cell != null && cell !in SAFE_CELLS) {
+            val groups = LinkedHashMap<Int, MutableList<Pair<Int, Int>>>()
             for (q in 0..3) if (q != p && !(s.teams && teamOf(q) == teamOf(p))) for (i in 0..3) {
                 val qp = pos[q][i]
-                if (qp != HOME && cellOf(q, qp) == cell) { pos[q][i] = HOME; captured++ }
+                if (qp != HOME && cellOf(q, qp) == cell) groups.getOrPut(if (s.teams) teamOf(q) else q) { mutableListOf() }.add(q to i)
+            }
+            for (g in groups.values) when {
+                g.size == 1 || (g.size >= 3 && g.map { it.first }.distinct().size == 1) -> { pos[g[0].first][g[0].second] = HOME; captured++ }
+                g.size >= 3 -> choice = g
             }
         }
-        val extra = s.extra   // captures and reaching the centre give no extra roll; only a rolled 4 or 8 does
+        if (choice.isNotEmpty())
+            return s.copy(positions = pos.map { it.toList() }, legal = emptyList(), choice = choice, held = captured,
+                message = "Tap the opponent token you want to capture")
+        return settle(s, pos, v, captured)
+    }
 
+    /** The mover picked [q]'s token [i] out of a stack of three or more. */
+    fun chooseCapture(s: GameState, q: Int, i: Int): GameState {
+        val v = s.dice ?: return s
+        if ((q to i) !in s.choice) return s
+        val pos = s.positions.map { it.toMutableList() }
+        pos[q][i] = HOME
+        return settle(s.copy(choice = emptyList(), held = 0), pos, v, s.held + 1)
+    }
+
+    /** Everything after the capture step: finishing, game end, bonus 4 per capture, next token or next player. */
+    private fun settle(s: GameState, pos: List<MutableList<Int>>, v: Int, captured: Int): GameState {
+        val p = s.actor
         var ranking = s.ranking
         if (pos[p].all { it == FINAL } && p !in ranking) ranking = ranking + p
         val newPos = pos.map { it.toList() }
@@ -119,9 +150,10 @@ object Engine {
             )
         }
 
-        val pending = s.pending.toMutableList().also { it.remove(v) }
-        val ns = s.copy(positions = newPos, pending = pending, extra = extra, ranking = ranking, dice = null, legal = emptyList())
-        val note = if (captured > 0) "Captured! " else ""
+        // every captured token earns the mover a bonus move of 4
+        val pending = s.pending.toMutableList().also { it.remove(v); repeat(captured) { _ -> it.add(4) } }
+        val ns = s.copy(positions = newPos, pending = pending, ranking = ranking, dice = null, legal = emptyList())
+        val note = if (captured > 0) "Captured! Bonus 4 earned. " else ""
         if (p in ranking) return pass(ns).let { it.copy(message = note + it.message) }
         val o = options(ns)
         return if (o != null) ns.copy(dice = o.first, legal = o.second, message = "$note${NAMES[p]}: tap a token to move ${o.first}")
@@ -131,7 +163,7 @@ object Engine {
     /** First stored value (oldest first) that has a legal move. */
     private fun options(s: GameState): Pair<Int, List<Move>>? {
         for (v in s.pending.distinct()) {
-            val m = legalMoves(s.positions[s.current], v)
+            val m = legalMoves(s.positions[s.actor], v)
             if (m.isNotEmpty()) return v to m
         }
         return null
@@ -139,17 +171,37 @@ object Engine {
 
     private fun finish(s: GameState): GameState {
         val p = s.current
-        return if (s.extra > 0 && p !in s.ranking)
+        return if (s.extra > 0 && (p !in s.ranking || s.teams))
             s.copy(extra = s.extra - 1, canRoll = true, dice = null, legal = emptyList(), message = "${NAMES[p]} rolls again")
         else pass(s)
     }
 
+    private fun nextPlayer(s: GameState, from: Int): Int {
+        for (k in 1..4) { val c = (from + k) % 4; if (c in s.players && (s.teams || c !in s.ranking)) return c }
+        return from
+    }
+
+    /**
+     * Next turn. In companion mode a finished player stays in the rotation: each of their turns one token comes back out
+     * of the centre into their home, and once all four are home they roll the dice for their partner.
+     */
     private fun pass(s: GameState): GameState {
+        var pos = s.positions
         var n = s.current
-        for (k in 1..4) { val c = (s.current + k) % 4; if (c !in s.ranking && c in s.players) { n = c; break } }
+        var notes = ""
+        for (guard in 0 until 40) {
+            n = nextPlayer(s, n)
+            val i = if (s.teams && n in s.ranking) pos[n].indexOf(FINAL) else -1
+            if (i < 0) break
+            val who = n
+            pos = pos.mapIndexed { q, l -> if (q == who) l.toMutableList().also { it[i] = HOME } else l }
+            notes += "${NAMES[n]}'s token comes back home. "
+        }
+        val helping = s.teams && n in s.ranking
+        val turn = if (helping) "${NAMES[n]} rolls for ${NAMES[(n + 2) % 4]} - roll the dice" else "${NAMES[n]}'s turn - roll the dice"
         return s.copy(
-            current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
-            extra = 0, lastRoll = null, message = "${NAMES[n]}'s turn - roll the dice"
+            positions = pos, current = n, canRoll = true, dice = null, legal = emptyList(), pending = emptyList(),
+            extra = 0, lastRoll = null, choice = emptyList(), held = 0, message = notes + turn
         )
     }
 }
