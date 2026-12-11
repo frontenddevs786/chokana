@@ -400,7 +400,16 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
         Spacer(Modifier.height(16.dp))
         var rolling by remember { mutableStateOf(false) }
         val canTap = state.canRoll && anim == null && !rolling && !state.gameOver
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Column(Modifier.fillMaxWidth(), horizontalAlignment = Alignment.CenterHorizontally) {
+            Text(
+                when {
+                    rolling -> "Rolling..."
+                    canTap -> "Tap the dice to roll"
+                    state.dice != null -> "You rolled ${state.dice}"
+                    else -> " "
+                },
+                fontSize = 17.sp, fontWeight = FontWeight.Medium, textAlign = TextAlign.Center, modifier = Modifier.fillMaxWidth()
+            )
             DiceView(
                 value = state.dice ?: state.lastRoll, color = PLAYER_COLORS[state.current],
                 rolling = rolling, enabled = canTap, inviting = canTap
@@ -413,16 +422,6 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
                     update(Engine.roll(state))
                 }
             }
-            Spacer(Modifier.width(18.dp))
-            Text(
-                when {
-                    rolling -> "Rolling..."
-                    canTap -> "Tap the dice to roll"
-                    state.dice != null -> "You rolled ${state.dice}"
-                    else -> ""
-                },
-                fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.widthIn(min = 150.dp)
-            )
         }
         if (innerLocked(state, state.actor)) {
             Spacer(Modifier.height(8.dp))
