@@ -62,8 +62,8 @@ import androidx.compose.ui.text.style.TextAlign
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlin.math.PI
-import kotlin.math.cos
 import kotlin.math.max
+import kotlin.math.cos
 import kotlin.math.sin
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
@@ -434,108 +434,6 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
         if (state.pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text("Rolled values to use: ${state.pending.joinToString(", ")}", fontSize = 14.sp)
-        }
-    }
-}
-
-/**
- * A tappable 3D die (real cube maths, see [Dice3D]) with shaded faces, pips, a ground shadow and a tumbling roll.
- * [target] is the face that ends up towards the player; the roll animation lands exactly on it. With no target the die keeps its last face.
- */
-@Composable
-fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inviting: Boolean, onRoll: () -> Unit) {
-    var prevFace by remember { mutableStateOf(target ?: 1) }
-    var curFace by remember { mutableStateOf(target ?: 1) }
-    val p = remember { Animatable(1f) }
-    LaunchedEffect(rolling) {
-        if (rolling) {
-            prevFace = curFace; curFace = target ?: curFace
-            p.snapTo(0f)
-            p.animateTo(1f, tween(800, easing = FastOutSlowInEasing))
-        }
-    }
-    LaunchedEffect(target, rolling) {
-        if (!rolling && target != null) { prevFace = target; curFace = target; p.snapTo(1f) }
-    }
-    val pulse by rememberInfiniteTransition(label = "dicePulse").animateFloat(
-        initialValue = .2f, targetValue = .7f,
-        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow"
-    )
-    Canvas(
-        Modifier.size(170.dp, 150.dp)
-            .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onRoll() }
-    ) {
-        val w = size.width; val h = size.height
-        val sc = w * .19f                                   // half edge of the cube in pixels
-        val hop = sin(PI * p.value).toFloat()
-        val lift = if (rolling) hop * h * .2f else 0f
-        val cx = w / 2; val cy = h * .46f - lift
-        val groundY = h * .84f
-
-        // ground: soft glow in the player's colour when it is time to roll, plus the die's shadow
-        if (inviting) {
-            drawOval(
-                Brush.radialGradient(listOf(color.copy(alpha = pulse), Color.Transparent), Offset(cx, groundY), sc * 2.3f),
-                Offset(cx - sc * 2.3f, groundY - sc * .7f), Size(sc * 4.6f, sc * 1.4f)
-            )
-        }
-        val shadowW = sc * (1.9f - .5f * hop)
-        drawOval(Color.Black.copy(alpha = .30f - .12f * hop), Offset(cx - shadowW, groundY - sc * .32f), Size(shadowW * 2, sc * .64f))
-        drawOval(Color.Black.copy(alpha = .18f), Offset(cx - shadowW * .62f, groundY - sc * .2f), Size(shadowW * 1.24f, sc * .4f))
-
-        val m = Dice3D.orientation(prevFace, curFace, p.value.toDouble())
-        val dist = 6.0
-        fun proj(v: DoubleArray): Offset {                  // cube space -> screen, with mild perspective
-            val t = Dice3D.apply(m, v)
-            val f = (dist / (dist - t[2])).toFloat()
-            return Offset(cx + sc * t[0].toFloat() * f, cy + sc * t[1].toFloat() * f)
-        }
-        val light = doubleArrayOf(-.45, -.65, .62).let { val l = Math.sqrt(it.sumOf { x -> x * x }); it.map { x -> x / l } }
-        val visible = Dice3D.FACES.indices
-            .map { it to Dice3D.apply(m, Dice3D.FACES[it].n) }
-            .filter { it.second[2] > .01 }
-            .sortedBy { it.second[2] }                      // less-facing faces first so the front face overlaps their edges
-        for ((fi, nn) in visible) {
-            val f = Dice3D.FACES[fi]
-            val lit = (nn[0] * light[0] + nn[1] * light[1] + nn[2] * light[2]).coerceAtLeast(0.0).toFloat()
-            val b = .66f + .34f * lit
-            val faceCol = Color(0xFFFDFCF7).let { Color(it.red * b, it.green * b, it.blue * b) }
-            fun corner(sr: Double, sd: Double, k: Double = .88) = proj(DoubleArray(3) { f.n[it] + k * (sr * f.r[it] + sd * f.d[it]) })
-            val quad = Path().apply {
-                val c0 = corner(-1.0, -1.0); moveTo(c0.x, c0.y)
-                listOf(corner(1.0, -1.0), corner(1.0, 1.0), corner(-1.0, 1.0)).forEach { lineTo(it.x, it.y) }
-                close()
-            }
-            drawPath(quad, faceCol)
-            // fat round-joined stroke in the same colour gives the die its rounded, bevelled edges
-            drawPath(quad, faceCol, style = Stroke(sc * .24f, join = StrokeJoin.Round))
-            drawPath(quad, Color(0f, 0f, 0f, .10f), style = Stroke(sc * .02f, join = StrokeJoin.Round))
-            // soft sheen across the top of well-lit faces
-            if (lit > .35f) {
-                val a = corner(-.9, -.9, .8); val c = corner(.9, .9, .8)
-                drawPath(quad, Brush.linearGradient(listOf(Color.White.copy(alpha = .45f * lit), Color.Transparent), a, c))
-            }
-            // pips
-            val big = f.value != 8
-            val spread = if (big) .52 else .6
-            val rad = if (big) .15 else .115
-            val pipCol = if (f.value == 1) color.copy(red = color.red * .85f, green = color.green * .85f, blue = color.blue * .85f) else Color(0xFF15151C)
-            for ((pr, pd) in Dice3D.pips(f.value)) {
-                val ctr = DoubleArray(3) { f.n[it] + spread * (pr * f.r[it] + pd * f.d[it]) }
-                val pts = (0 until 18).map { i ->
-                    val ang = 2 * PI * i / 18
-                    proj(DoubleArray(3) { ctr[it] + rad * (cos(ang) * f.r[it] + sin(ang) * f.d[it]) })
-                }
-                val pipPath = Path().apply { moveTo(pts[0].x, pts[0].y); pts.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-                drawPath(pipPath, pipCol)
-                // small highlight on the lower rim gives each pip a dimple look
-                val hl = (0 until 18).map { i ->
-                    val ang = 2 * PI * i / 18
-                    proj(DoubleArray(3) { ctr[it] + rad * .55 * (cos(ang) * f.r[it] + sin(ang) * f.d[it]) + rad * .22 * f.d[it] })
-                }
-                val hlPath = Path().apply { moveTo(hl[0].x, hl[0].y); hl.drop(1).forEach { lineTo(it.x, it.y) }; close() }
-                drawPath(hlPath, Color.White.copy(alpha = .10f))
-            }
         }
     }
 }
