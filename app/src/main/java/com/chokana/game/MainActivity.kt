@@ -52,6 +52,9 @@ import androidx.compose.foundation.clickable
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.ui.draw.scale
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.res.imageResource
 import androidx.compose.ui.text.style.TextAlign
@@ -395,13 +398,31 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
             }
         }
         Spacer(Modifier.height(16.dp))
+        var rolling by remember { mutableStateOf(false) }
+        val canTap = state.canRoll && anim == null && !rolling && !state.gameOver
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(
-                Modifier.size(64.dp).background(PLAYER_COLORS[state.current].copy(alpha = .3f), RoundedCornerShape(12.dp)),
-                contentAlignment = Alignment.Center
-            ) { Text((state.dice ?: state.lastRoll)?.toString() ?: "?", fontSize = 32.sp, fontWeight = FontWeight.Bold) }
-            Spacer(Modifier.width(16.dp))
-            Button(onClick = { Sounds.roll(); update(Engine.roll(state)) }, enabled = state.canRoll && anim == null) { Text("Roll dice") }
+            DiceView(
+                value = state.dice ?: state.lastRoll, color = PLAYER_COLORS[state.current],
+                rolling = rolling, enabled = canTap, inviting = canTap
+            ) {
+                rolling = true
+                Sounds.roll()
+                scope.launch {
+                    delay(800)                       // the dice tumbles first, then the result is applied
+                    rolling = false
+                    update(Engine.roll(state))
+                }
+            }
+            Spacer(Modifier.width(18.dp))
+            Text(
+                when {
+                    rolling -> "Rolling..."
+                    canTap -> "Tap the dice to roll"
+                    state.dice != null -> "You rolled ${state.dice}"
+                    else -> ""
+                },
+                fontSize = 17.sp, fontWeight = FontWeight.Medium, modifier = Modifier.widthIn(min = 150.dp)
+            )
         }
         if (innerLocked(state, state.actor)) {
             Spacer(Modifier.height(8.dp))
@@ -410,6 +431,70 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
         if (state.pending.isNotEmpty()) {
             Spacer(Modifier.height(8.dp))
             Text("Rolled values to use: ${state.pending.joinToString(", ")}", fontSize = 14.sp)
+        }
+    }
+}
+
+/**
+ * A tappable die. Faces are 1, 2, 3, 4 and 8 (the game's dice values). While [rolling] it tumbles and flickers
+ * through random faces; when it is the player's turn to roll, a soft glow in the player's colour invites a tap.
+ */
+@Composable
+fun DiceView(value: Int?, color: Color, rolling: Boolean, enabled: Boolean, inviting: Boolean, onRoll: () -> Unit) {
+    var shown by remember { mutableStateOf(value ?: 1) }
+    val spin = remember { Animatable(0f) }
+    val hop = remember { Animatable(0f) }
+    LaunchedEffect(rolling) {
+        if (rolling) {
+            launch { spin.snapTo(0f); spin.animateTo(720f, tween(800, easing = FastOutSlowInEasing)) }
+            launch { hop.snapTo(0f); hop.animateTo(1f, tween(800, easing = LinearEasing)) }
+            while (true) {                        // flicker through random faces until the roll ends
+                shown = DICE_VALUES.filter { it != shown }.random()
+                delay(70)
+            }
+        } else {
+            spin.snapTo(0f); hop.snapTo(0f)
+        }
+    }
+    LaunchedEffect(value, rolling) { if (!rolling && value != null) shown = value }
+    val pulse by rememberInfiniteTransition(label = "dicePulse").animateFloat(
+        initialValue = .15f, targetValue = .65f,
+        animationSpec = infiniteRepeatable(tween(900, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "glow"
+    )
+    val lift = (sin(PI * hop.value) * 26).toFloat()
+    val squash = 1f + (sin(PI * hop.value) * .12).toFloat()
+    Box(
+        Modifier.size(96.dp)
+            .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onRoll() },
+        contentAlignment = Alignment.Center
+    ) {
+        if (inviting) Box(Modifier.size(92.dp).background(color.copy(alpha = pulse), RoundedCornerShape(24.dp)))
+        Canvas(
+            Modifier.size(78.dp)
+                .graphicsLayer { rotationZ = spin.value; translationY = -lift; scaleX = squash; scaleY = squash; alpha = if (enabled || rolling || value != null) 1f else .6f }
+                .shadow(if (rolling) 18.dp else 8.dp, RoundedCornerShape(18.dp))
+        ) {
+            val w = size.width
+            drawRoundRect(
+                Brush.linearGradient(listOf(Color.White, Color(0xFFE3E7EF)), Offset.Zero, Offset(w, w)),
+                cornerRadius = CornerRadius(w * .23f)
+            )
+            drawRoundRect(color, cornerRadius = CornerRadius(w * .23f), style = Stroke(w * .045f))
+            drawRoundRect(Color.White.copy(alpha = .55f), Offset(w * .08f, w * .07f), Size(w * .84f, w * .22f), CornerRadius(w * .1f))
+            val l = .27f; val c = .5f; val r = .73f
+            val pips: List<Pair<Float, Float>> = when (shown) {
+                1 -> listOf(c to c)
+                2 -> listOf(l to l, r to r)
+                3 -> listOf(l to l, c to c, r to r)
+                4 -> listOf(l to l, r to l, l to r, r to r)
+                else -> listOf(l to l, c to l, r to l, l to c, r to c, l to r, c to r, r to r)   // 8: ring of eight
+            }
+            val rad = w * (if (shown == 8) .075f else .09f)
+            pips.forEach { (px, py) ->
+                val ctr = Offset(px * w, py * w)
+                drawCircle(Color.Black.copy(alpha = .22f), rad * 1.05f, ctr + Offset(0f, rad * .18f))
+                drawCircle(if (shown == 1) color else NAVY_DARK, rad, ctr)
+            }
         }
     }
 }
