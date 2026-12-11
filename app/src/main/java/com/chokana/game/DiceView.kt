@@ -36,6 +36,11 @@ import kotlin.math.sin
 private const val TINT_DIE_WITH_PLAYER_COLOR = true
 private val REFERENCE_RED = Color(0xFFE53935)
 
+/** How much the die is tilted (degrees) once it has landed. 0 = the rolled face looks straight at the player. */
+private const val REST_TILT_DEG = 0.0
+/** Extra tilt (degrees) reached mid-roll, so the tumbling die still looks 3D. */
+private const val ROLL_TILT_DEG = 32.0
+
 /**
  * A tappable 3D die: a soft rounded cube with dimpled pips, ray-traced by [DiceRenderer], with a soft ground
  * shadow and a tumbling roll. [target] is the face that ends up towards the player; the roll animation lands
@@ -106,7 +111,9 @@ fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inv
         key = key * 31 + pip.toArgb()
         if (renderer.lastKey != key) {
             renderer.lastKey = key
-            val m = Dice3D.orientation(prevFace, curFace, p.value.toDouble())
+            val deg = REST_TILT_DEG + ROLL_TILT_DEG * hop
+            val tilt = Dice3D.mul(Dice3D.rotX(-deg * PI / 180), Dice3D.rotY(-deg * 1.06 * PI / 180))
+            val m = Dice3D.orientation(prevFace, curFace, p.value.toDouble(), tilt)
             renderer.render(
                 m,
                 body.red.toDouble(), body.green.toDouble(), body.blue.toDouble(),

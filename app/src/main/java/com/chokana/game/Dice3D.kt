@@ -72,7 +72,7 @@ object Dice3D {
      * Orientation of the die [p] of the way through a roll (0..1). At p = 0 it shows [from], at p = 1 it shows [to]
      * (turned to face the viewer); in between it tumbles through whole extra turns that cancel out at the end.
      */
-    fun orientation(from: Int, to: Int, p: Double): DoubleArray {
+    fun orientation(from: Int, to: Int, p: Double, tilt: DoubleArray = TILT): DoubleArray {
         val rFrom = rest(from)
         val d = mul(rest(to), transpose(rFrom))                    // rotation taking the old pose to the new one
         val cosA = ((d[0] + d[4] + d[8] - 1) / 2).coerceIn(-1.0, 1.0)
@@ -92,7 +92,7 @@ object Dice3D {
         }
         val partial = if (a < 1e-6) IDENT else axisAngle(axis, a * p)
         val spin = mul(rotY(p * 3 * 2 * PI), mul(rotX(p * 2 * 2 * PI), rotZ(p * 1 * 2 * PI)))
-        return mul(TILT, mul(spin, mul(partial, rFrom)))
+        return mul(tilt, mul(spin, mul(partial, rFrom)))
     }
 
     /** Index of the face whose rotated normal points most towards the viewer. */
