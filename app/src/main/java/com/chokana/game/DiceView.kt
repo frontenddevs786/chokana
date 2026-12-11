@@ -17,17 +17,21 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.FilterQuality
-import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.drawscope.scale
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.conflate
+import kotlinx.coroutines.withContext
 import kotlin.math.PI
 import kotlin.math.roundToInt
 import kotlin.math.sin
@@ -51,8 +55,8 @@ fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inv
     var prevFace by remember { mutableStateOf(target ?: 1) }
     var curFace by remember { mutableStateOf(target ?: 1) }
     val p = remember { Animatable(1f) }
-    val renderer = remember { DiceRenderer(180) }
-    val image = remember { renderer.bitmap.asImageBitmap() }
+    val renderer = remember { DiceRenderer(160) }
+    var shown by remember { mutableStateOf<ImageBitmap?>(null) }
     LaunchedEffect(rolling) {
         if (rolling) {
             prevFace = curFace; curFace = target ?: curFace
@@ -71,6 +75,26 @@ fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inv
     // cream pips like the reference; dark pips on a light (yellow) die so they stay readable
     val lum = .299f * body.red + .587f * body.green + .114f * body.blue
     val pip = if (lum > .6f) Color(0xFF4D3314) else Color(0xFFFFF7DB)
+
+    // The die is ray-traced on a background thread, so drawing it never holds up taps or animations.
+    // If frames arrive faster than they can be rendered, the in-between ones are skipped.
+    val bodyArgb = body.toArgb(); val pipArgb = pip.toArgb()
+    LaunchedEffect(bodyArgb, pipArgb) {
+        snapshotFlow { Triple(prevFace, curFace, p.value) }
+            .conflate()
+            .collect { (pf, cf, pv) ->
+                shown = withContext(Dispatchers.Default) {
+                    val deg = REST_TILT_DEG + ROLL_TILT_DEG * sin(PI * pv)
+                    val tilt = Dice3D.mul(Dice3D.rotX(-deg * PI / 180), Dice3D.rotY(-deg * 1.06 * PI / 180))
+                    val m = Dice3D.orientation(pf, cf, pv.toDouble(), tilt)
+                    renderer.render(
+                        m,
+                        body.red.toDouble(), body.green.toDouble(), body.blue.toDouble(),
+                        pip.red.toDouble(), pip.green.toDouble(), pip.blue.toDouble()
+                    )
+                }
+            }
+    }
 
     Canvas(
         Modifier.size(130.dp, 120.dp)
@@ -103,28 +127,14 @@ fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inv
             )
         }
 
-        // the die itself: re-rendered only when its pose or colour actually changed
-        var key = prevFace.toLong()
-        key = key * 31 + curFace
-        key = key * 100003 + (p.value * 2000f).toInt()
-        key = key * 31 + body.toArgb()
-        key = key * 31 + pip.toArgb()
-        if (renderer.lastKey != key) {
-            renderer.lastKey = key
-            val deg = REST_TILT_DEG + ROLL_TILT_DEG * hop
-            val tilt = Dice3D.mul(Dice3D.rotX(-deg * PI / 180), Dice3D.rotY(-deg * 1.06 * PI / 180))
-            val m = Dice3D.orientation(prevFace, curFace, p.value.toDouble(), tilt)
-            renderer.render(
-                m,
-                body.red.toDouble(), body.green.toDouble(), body.blue.toDouble(),
-                pip.red.toDouble(), pip.green.toDouble(), pip.blue.toDouble()
+        // the die itself (the latest frame the background renderer has finished)
+        shown?.let { img ->
+            drawImage(
+                img,
+                dstOffset = IntOffset((cx - side / 2).roundToInt(), (cy - side / 2).roundToInt()),
+                dstSize = IntSize(side.roundToInt(), side.roundToInt()),
+                filterQuality = FilterQuality.High
             )
         }
-        drawImage(
-            image,
-            dstOffset = IntOffset((cx - side / 2).roundToInt(), (cy - side / 2).roundToInt()),
-            dstSize = IntSize(side.roundToInt(), side.roundToInt()),
-            filterQuality = FilterQuality.High
-        )
     }
 }

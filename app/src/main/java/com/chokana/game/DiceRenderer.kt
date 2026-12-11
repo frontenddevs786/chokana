@@ -1,6 +1,8 @@
 package com.chokana.game
 
 import android.graphics.Bitmap
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.asImageBitmap
 import kotlin.math.abs
 import kotlin.math.max
 import kotlin.math.min
@@ -13,8 +15,10 @@ import kotlin.math.sqrt
  * No allocation inside the pixel loop, so it is cheap enough to run every frame during a roll.
  */
 class DiceRenderer(private val res: Int) {
-    val bitmap: Bitmap = Bitmap.createBitmap(res, res, Bitmap.Config.ARGB_8888)
-    var lastKey: Long = Long.MIN_VALUE
+    // Three bitmaps used in turn: a frame being drawn on screen is never the one being written.
+    private val bitmaps = Array(3) { Bitmap.createBitmap(res, res, Bitmap.Config.ARGB_8888) }
+    private val images: Array<ImageBitmap> = Array(3) { bitmaps[it].asImageBitmap() }
+    private var next = 0
 
     private val pixels = IntArray(res * res)
     private val sc = res * 0.30                 // pixels per cube half-edge
@@ -59,8 +63,8 @@ class DiceRenderer(private val res: Int) {
     private fun sgn(v: Double) = if (v < 0.0) -1.0 else 1.0
     private fun byte(v: Double): Int = (min(1.0, max(0.0, v)) * 255.0 + 0.5).toInt()
 
-    /** [m] is the die orientation (cube -> view, row-major 3x3); colours are 0..1. */
-    fun render(m: DoubleArray, br: Double, bg: Double, bl: Double, pr: Double, pg: Double, pb: Double) {
+    /** [m] is the die orientation (cube -> view, row-major 3x3); colours are 0..1. Safe to call off the main thread. */
+    fun render(m: DoubleArray, br: Double, bg: Double, bl: Double, pr: Double, pg: Double, pb: Double): ImageBitmap {
         val olx = m[6] * camZ; val oly = m[7] * camZ; val olz = m[8] * camZ
         val oo = olx * olx + oly * oly + olz * olz - 3.2       // bounding sphere radius^2 = 3.2
         val half = res / 2.0
@@ -151,6 +155,8 @@ class DiceRenderer(private val res: Int) {
                 pixels[o] = (a shl 24) or (byte(cr0 * shade + spec) shl 16) or (byte(cg0 * shade + spec) shl 8) or byte(cb0 * shade + spec)
             }
         }
-        bitmap.setPixels(pixels, 0, res, 0, 0, res, res)
+        val i = next; next = (next + 1) % 3
+        bitmaps[i].setPixels(pixels, 0, res, 0, 0, res, res)
+        return images[i]
     }
 }
