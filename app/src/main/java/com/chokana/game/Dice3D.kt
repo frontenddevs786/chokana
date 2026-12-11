@@ -66,7 +66,7 @@ object Dice3D {
     }
 
     /** Fixed viewing tilt so three faces of the cube are visible, as on a die seen from above. */
-    val TILT: DoubleArray = mul(rotX(-22.0 * PI / 180), rotY(-28.0 * PI / 180))
+    val TILT: DoubleArray = mul(rotX(-32.0 * PI / 180), rotY(-34.0 * PI / 180))
 
     /**
      * Orientation of the die [p] of the way through a roll (0..1). At p = 0 it shows [from], at p = 1 it shows [to]
