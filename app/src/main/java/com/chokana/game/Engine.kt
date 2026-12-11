@@ -101,8 +101,8 @@ fun legalMoves(pos: List<Int>, dice: Int, sp: BoardSpec, locked: Boolean = false
         val limit = if (locked) sp.outerEnd else sp.final
         if (p != HOME && p < sp.final) {
             if (p + dice <= limit) moves += Move(i, p + dice)
-            // overshooting the centre: the token keeps circling the innermost loop until an exact roll lands on the centre
-            else if (!locked && p >= sp.loopStart) moves += Move(i, sp.loopStart + (p - sp.loopStart + dice - 8))
+            // overshooting the centre: only a player's very last token keeps circling the innermost loop until an exact roll lands on the centre
+            else if (!locked && p >= sp.loopStart && pos.count { it == sp.final } == pos.size - 1) moves += Move(i, sp.loopStart + (p - sp.loopStart + dice - 8))
         }
     }
     return moves
