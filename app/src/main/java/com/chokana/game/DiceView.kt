@@ -73,7 +73,7 @@ fun DiceView(target: Int?, color: Color, rolling: Boolean, enabled: Boolean, inv
     val pip = if (lum > .6f) Color(0xFF4D3314) else Color(0xFFFFF7DB)
 
     Canvas(
-        Modifier.size(210.dp, 190.dp)
+        Modifier.size(130.dp, 120.dp)
             .clickable(enabled = enabled, indication = null, interactionSource = remember { MutableInteractionSource() }) { onRoll() }
     ) {
         val w = size.width; val h = size.height
