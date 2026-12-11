@@ -68,6 +68,9 @@ import kotlin.math.sin
 import androidx.compose.ui.graphics.nativeCanvas
 import androidx.compose.ui.graphics.drawscope.drawIntoCanvas
 
+/** Pause (ms) before the turn passes on after a roll that has no legal move. Set to 0 to pass on instantly. */
+const val NO_MOVE_PAUSE_MS = 350L
+
 val PLAYER_COLORS = listOf(Color(0xFFFBC02D), Color(0xFF1E88E5), Color(0xFF43A047), Color(0xFFE53935))
 
 class MainActivity : ComponentActivity() {
@@ -348,7 +351,7 @@ fun GameScreen(state: GameState, update: (GameState) -> Unit) {
     // Tokens are never moved for the player.
     LaunchedEffect(state) {
         if (!state.canRoll && state.legal.isEmpty() && state.choice.isEmpty() && !state.gameOver) {
-            delay(1000)
+            delay(NO_MOVE_PAUSE_MS)
             update(Engine.advance(state))
         }
     }
